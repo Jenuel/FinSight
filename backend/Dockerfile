@@ -31,5 +31,8 @@ EXPOSE 8000
 
 # Gunicorn, not runserver: runserver is single-threaded, unsupported for
 # production, and explicitly documented by Django as not security-audited.
-# Automatically applies pending migrations and starts Gunicorn binding to $PORT.
-CMD ["sh", "-c", "python manage.py migrate --noinput && exec gunicorn config.wsgi:application --bind 0.0.0.0:${PORT:-8000} --workers 3 --timeout 60 --access-logfile - --error-logfile -"]
+# Starts Gunicorn only. Migrations run once per deploy as a separate step
+# (Render's preDeployCommand, the `migrate` service in docker-compose.prod.yml,
+# the dev command in docker-compose.yml), never at container start, where
+# several instances would race and every restart would re-run them.
+CMD ["sh", "-c", "exec gunicorn config.wsgi:application --bind 0.0.0.0:${PORT:-8000} --workers 3 --timeout 60 --access-logfile - --error-logfile -"]
