@@ -89,9 +89,9 @@ class ReconciliationSession(models.Model):
                     is_adjustment=True,
                 )
 
-            # mark all pending transactions in this period as cleared
             Transaction.objects.filter(
                 account=self.account,
                 transaction_date__range=(self.period_start, self.period_end),
                 reconciliation_status='pending',
+                is_adjustment=False,
             ).update(reconciliation_status='cleared')
