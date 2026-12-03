@@ -72,7 +72,12 @@ INSTALLED_APPS = [
     'accounts.apps.AccountsConfig',
     'transactions.apps.TransactionsConfig',
     'reconciliation.apps.ReconciliationConfig',
+    'fx.apps.FxConfig',
 ]
+
+# Every FX rate is quoted against this currency, and net worth is reported in
+# it. Accounts and securities can each be in any ISO 4217 currency.
+BASE_CURRENCY = 'PHP'
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
