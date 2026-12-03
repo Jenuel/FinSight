@@ -6,6 +6,54 @@ from django.utils import timezone
 from accounts.models import Account
 
 
+# Fields whose change moves Account.balance. Writing any of them in bulk would
+# bypass Transaction.save()/delete(), which are the only code allowed to keep
+# the stored balance in step with the transactions behind it.
+BALANCE_FIELDS = frozenset({'amount', 'transaction_type', 'account', 'account_id'})
+
+
+class LedgerBypassError(Exception):
+    """Raised when code tries to change ledger rows without moving balances."""
+
+
+class TransactionQuerySet(models.QuerySet):
+    """
+    Blocks the ORM paths that skip Transaction.save()/delete().
+
+    `update()` is still allowed for fields that don't touch the balance (the
+    reconciliation close bulk-clears `reconciliation_status`, for example).
+    Account and user deletion cascade through Django's Collector, which does
+    not call these methods, so deleting a whole account still works.
+    """
+
+    def update(self, **kwargs):
+        touched = BALANCE_FIELDS.intersection(kwargs)
+        if touched:
+            raise LedgerBypassError(
+                f'Bulk update of {sorted(touched)} would desync account balances. '
+                'Save each transaction instead.'
+            )
+        return super().update(**kwargs)
+
+    def delete(self):
+        raise LedgerBypassError(
+            'Bulk delete would desync account balances. Delete each transaction instead.'
+        )
+
+    def bulk_create(self, *args, **kwargs):
+        raise LedgerBypassError(
+            'bulk_create skips balance updates. Create each transaction instead.'
+        )
+
+    def bulk_update(self, objs, fields, *args, **kwargs):
+        touched = BALANCE_FIELDS.intersection(fields)
+        if touched:
+            raise LedgerBypassError(
+                f'bulk_update of {sorted(touched)} would desync account balances.'
+            )
+        return super().bulk_update(objs, fields, *args, **kwargs)
+
+
 class Transaction(models.Model):
     TRANSACTION_TYPE_CHOICES = [
         ('income', 'Income'),
@@ -17,6 +65,19 @@ class Transaction(models.Model):
         ('estimated', 'Estimated'),
         ('manual', 'Manual'),
     ]
+
+    # A transfer is two (or three) linked rows sharing `transfer_group`: money
+    # leaving one account (`out`, an expense row), arriving in another (`in`, an
+    # income row), and an optional `fee` (an expense that IS real spending).
+    # `trade` marks the cash leg of an investment buy or sell. Rows with role
+    # out/in/trade move balances but are not income or spending.
+    TRANSFER_ROLE_CHOICES = [
+        ('out', 'Transfer out'),
+        ('in', 'Transfer in'),
+        ('fee', 'Transfer fee'),
+        ('trade', 'Investment trade'),
+    ]
+    NON_CASHFLOW_ROLES = frozenset({'out', 'in', 'trade'})
 
     RECONCILIATION_STATUS_CHOICES = [
         ('pending',  'Pending'),
@@ -57,14 +118,31 @@ class Transaction(models.Model):
     is_adjustment = models.BooleanField(default=False)
     is_backdated = models.BooleanField(default=False)
 
+    transfer_group = models.UUIDField(null=True, blank=True, db_index=True)
+    transfer_role = models.CharField(
+        max_length=10, choices=TRANSFER_ROLE_CHOICES, null=True, blank=True
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    objects = TransactionQuerySet.as_manager()
 
     class Meta:
         ordering = ['-transaction_date', '-created_at']
 
     def __str__(self):
         return f"{self.transaction_type.capitalize()}: {self.amount} ({self.category})"
+
+    @property
+    def is_cashflow(self):
+        """False for transfer legs and trade legs, which are not income or spending."""
+        return self.transfer_role not in self.NON_CASHFLOW_ROLES
+
+    @property
+    def signed_amount(self):
+        amount = Decimal(str(self.amount))
+        return amount if self.transaction_type == 'income' else -amount
 
     def save(self, *args, **kwargs):
         is_new = self._state.adding
@@ -78,6 +156,11 @@ class Transaction(models.Model):
                 else:
                     account.balance -= amount_decimal
                 account.save(update_fields=['balance', 'updated_at'])
+                # self.account is assigned AFTER super().save() so the in-memory
+                # object only reflects committed DB state. If super().save() raises,
+                # the atomic block rolls back the balance write and the object is
+                # left in its original (pre-mutation) state.
+                super().save(*args, **kwargs)
                 self.account = account
             else:
                 old = Transaction.objects.get(pk=self.pk)
@@ -103,6 +186,7 @@ class Transaction(models.Model):
                     else:
                         new_account.balance -= amount_decimal
                     new_account.save(update_fields=['balance', 'updated_at'])
+                    super().save(*args, **kwargs)
                     self.account = new_account
                 else:
                     account = Account.objects.select_for_update().get(pk=self.account_id)
@@ -115,9 +199,8 @@ class Transaction(models.Model):
                     else:
                         account.balance -= amount_decimal
                     account.save(update_fields=['balance', 'updated_at'])
+                    super().save(*args, **kwargs)
                     self.account = account
-
-            super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
         amount_decimal = Decimal(str(self.amount))

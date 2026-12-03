@@ -1,6 +1,12 @@
-from rest_framework import viewsets
+import uuid
+
+from rest_framework import viewsets, status, serializers
+from rest_framework.exceptions import ValidationError, NotFound
+from rest_framework.response import Response
+from accounts.models import Account
 from .models import Transaction
-from .serializers import TransactionSerializer
+from .serializers import TransactionSerializer, rate_book_from_context
+from .services import create_transfer, delete_transfer, TransferError
 
 class TransactionViewSet(viewsets.ModelViewSet):
     """
@@ -56,4 +62,81 @@ class TransactionViewSet(viewsets.ModelViewSet):
         if is_backdated is not None:
             queryset = queryset.filter(is_backdated=is_backdated.lower() in ('true', '1', 't'))
 
+        transfer_group = self.request.query_params.get('transfer_group')
+        if transfer_group:
+            queryset = queryset.filter(transfer_group=transfer_group)
+
         return queryset
+
+    def perform_destroy(self, instance):
+        if instance.transfer_role:
+            raise ValidationError(
+                'This row is one side of a transfer or investment trade. Delete it through '
+                '/api/transfers/ or /api/investment-transactions/ so every side goes together.'
+            )
+        instance.delete()
+
+
+class TransferSerializer(serializers.Serializer):
+    from_account = serializers.PrimaryKeyRelatedField(queryset=Account.objects.all())
+    to_account = serializers.PrimaryKeyRelatedField(queryset=Account.objects.all())
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2)
+    to_amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
+    fee = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
+    date = serializers.DateField()
+    description = serializers.CharField(required=False, allow_blank=True, default='')
+
+    def _owned(self, value):
+        if value.user != self.context['request'].user:
+            # Same message as a missing id: don't confirm another user's account exists.
+            raise serializers.ValidationError('Account not found.')
+        if value.valuation_mode != 'ledger':
+            raise serializers.ValidationError(f'{value.name} is not a cash account.')
+        return value
+
+    def validate_from_account(self, value):
+        return self._owned(value)
+
+    def validate_to_account(self, value):
+        return self._owned(value)
+
+
+class TransferViewSet(viewsets.ViewSet):
+    """
+    POST   /api/transfers/          create a transfer (2 or 3 linked rows)
+    DELETE /api/transfers/{group}/  delete every row of a transfer
+    """
+
+    def create(self, request):
+        serializer = TransferSerializer(data=request.data, context={'request': request})
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            group, rows = create_transfer(
+                from_account=data['from_account'],
+                to_account=data['to_account'],
+                amount=data['amount'],
+                to_amount=data.get('to_amount'),
+                fee=data.get('fee'),
+                on_date=data['date'],
+                description=data.get('description', ''),
+            )
+        except TransferError as exc:
+            raise ValidationError({'detail': str(exc)})
+        context = {'request': request}
+        return Response(
+            {
+                'transfer_group': str(group),
+                'transactions': TransactionSerializer(rows, many=True, context=context).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    def destroy(self, request, pk=None):
+        try:
+            group = uuid.UUID(str(pk))
+        except ValueError:
+            raise NotFound()
+        if not delete_transfer(request.user, group):
+            raise NotFound()
+        return Response(status=status.HTTP_204_NO_CONTENT)
