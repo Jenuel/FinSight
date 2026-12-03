@@ -73,6 +73,7 @@ INSTALLED_APPS = [
     'transactions.apps.TransactionsConfig',
     'reconciliation.apps.ReconciliationConfig',
     'fx.apps.FxConfig',
+    'investments.apps.InvestmentsConfig',
 ]
 
 # Every FX rate is quoted against this currency, and net worth is reported in
