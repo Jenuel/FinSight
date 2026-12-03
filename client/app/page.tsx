@@ -218,7 +218,9 @@ function AppShell({
           </div>
         </header>
 
-        <MainContent renderPage={renderPage} />
+        {/* Raw logout, not the confirming one: after an expired session the
+            way forward is to sign in again, so there is nothing to confirm. */}
+        <MainContent renderPage={renderPage} onSignInAgain={logout} />
       </main>
     </div>
   );
@@ -355,16 +357,24 @@ function StorageModeBanner({ isGuest }: { isGuest: boolean }) {
   );
 }
 
-function MainContent({ renderPage }: { renderPage: () => React.ReactNode }) {
-  const { isLoaded, error } = useFinance();
+function MainContent({ renderPage, onSignInAgain }: { renderPage: () => React.ReactNode; onSignInAgain: () => void }) {
+  const { isLoaded, error, errorKind, refreshError, reload } = useFinance();
 
   if (isLoaded && error) {
+    // An expired session can't be fixed by retrying; everything else might be.
+    const isAuth = errorKind === 'auth';
     return (
-      <div className="card col" style={{ alignItems: 'center', gap: 12, padding: '48px 20px', textAlign: 'center' }}>
+      <div className="card col" role="alert" style={{ alignItems: 'center', gap: 12, padding: '48px 20px', textAlign: 'center' }}>
         <span className="loss"><WarnIcon size={28} /></span>
-        <p className="h" style={{ fontSize: 20 }}>Could not load your data</p>
+        <p className="h" style={{ fontSize: 20 }}>
+          {isAuth ? 'Please sign in again' : errorKind === 'network' ? "Can't reach FinSight" : 'Could not load your data'}
+        </p>
         <p className="mute" style={{ maxWidth: 380 }}>{error}</p>
-        <button onClick={() => window.location.reload()} className="btn ghost sm">Try again</button>
+        {isAuth ? (
+          <button onClick={onSignInAgain} className="btn sm">Sign in again</button>
+        ) : (
+          <button onClick={() => void reload()} className="btn ghost sm">Try again</button>
+        )}
       </div>
     );
   }
@@ -387,5 +397,18 @@ function MainContent({ renderPage }: { renderPage: () => React.ReactNode }) {
     );
   }
 
-  return <>{renderPage()}</>;
+  return (
+    <>
+      {refreshError && (
+        // A change was saved but the reload after it failed: say the figures
+        // may be out of date rather than show them as current.
+        <div className="row" role="alert" style={{ background: 'var(--warn-bg)', color: 'var(--warn)', borderRadius: 12, padding: '10px 14px', fontSize: 13.5, fontWeight: 500, flexWrap: 'wrap', gap: 10 }}>
+          <WarnIcon />
+          <span className="grow">Your change was saved, but the latest figures couldn&apos;t be loaded. {refreshError}</span>
+          <button onClick={() => void reload()} className="btn ghost sm">Reload</button>
+        </div>
+      )}
+      {renderPage()}
+    </>
+  );
 }

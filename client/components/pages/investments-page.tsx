@@ -49,10 +49,13 @@ export function InvestmentsPage() {
 
     const [holdings, setHoldings] = useState<Holding[]>([]);
     const [loadError, setLoadError] = useState<string | null>(null);
+    // False until the first holdings response: before that the totals are
+    // unknown, not zero. Later reloads keep showing the last good figures.
+    const [holdingsLoaded, setHoldingsLoaded] = useState(false);
     useEffect(() => {
         let cancelled = false;
         getHoldings()
-            .then((h) => { if (!cancelled) { setHoldings(h); setLoadError(null); } })
+            .then((h) => { if (!cancelled) { setHoldings(h); setHoldingsLoaded(true); setLoadError(null); } })
             .catch((err) => { if (!cancelled) setLoadError(err instanceof Error ? err.message : 'Could not load holdings.'); });
         return () => { cancelled = true; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -201,10 +204,10 @@ export function InvestmentsPage() {
             <ErrorNote message={loadError} />
 
             <div className="g4">
-                <div className="card col" style={{ gap: 4, padding: 16 }}><span className="lbl">Market value, {BASE_CURRENCY}</span><span className="mono" style={{ fontSize: 21, fontWeight: 600 }}>{formatMoney(total)}</span></div>
-                <div className="card col" style={{ gap: 4, padding: 16 }}><span className="lbl">Unrealized gain</span><span className={`mono ${unreal >= 0 ? 'pos' : 'loss'}`} style={{ fontSize: 21, fontWeight: 600 }}>{formatMoney(unreal, BASE_CURRENCY, { signed: true })}</span></div>
-                <div className="card col" style={{ gap: 4, padding: 16 }}><span className="lbl">Realized gain</span><span className="mono" style={{ fontSize: 21, fontWeight: 600 }}>{formatMoney(real, BASE_CURRENCY, { signed: true })}</span></div>
-                <div className="card col" style={{ gap: 4, padding: 16 }}><span className="lbl">Dividends</span><span className="mono" style={{ fontSize: 21, fontWeight: 600 }}>{formatMoney(divs)}</span></div>
+                <div className="card col" style={{ gap: 4, padding: 16 }}><span className="lbl">Market value, {BASE_CURRENCY}</span><span className="mono" style={{ fontSize: 21, fontWeight: 600 }}>{holdingsLoaded ? formatMoney(total) : '—'}</span></div>
+                <div className="card col" style={{ gap: 4, padding: 16 }}><span className="lbl">Unrealized gain</span><span className={`mono ${holdingsLoaded ? (unreal >= 0 ? 'pos' : 'loss') : 'mute'}`} style={{ fontSize: 21, fontWeight: 600 }}>{holdingsLoaded ? formatMoney(unreal, BASE_CURRENCY, { signed: true }) : '—'}</span></div>
+                <div className="card col" style={{ gap: 4, padding: 16 }}><span className="lbl">Realized gain</span><span className="mono" style={{ fontSize: 21, fontWeight: 600 }}>{holdingsLoaded ? formatMoney(real, BASE_CURRENCY, { signed: true }) : '—'}</span></div>
+                <div className="card col" style={{ gap: 4, padding: 16 }}><span className="lbl">Dividends</span><span className="mono" style={{ fontSize: 21, fontWeight: 600 }}>{holdingsLoaded ? formatMoney(divs) : '—'}</span></div>
             </div>
             {missing.length > 0 && <p className="pill warn" style={{ alignSelf: 'flex-start' }}>{missing.join(', ')} left out: needs an FX rate.</p>}
 
@@ -225,6 +228,17 @@ export function InvestmentsPage() {
                     <table className="ledger" style={{ minWidth: 940 }}>
                         <thead><tr><th>Security</th><th className="r">Units</th><th className="r">Avg cost</th><th className="r">Price</th><th className="r">Market value</th><th className="r">Unrealized</th><th className="r">Realized</th><th className="r">Dividends</th><th className="r">In {BASE_CURRENCY}</th></tr></thead>
                         <tbody>
+                            {live.length === 0 && (
+                                <tr>
+                                    <td colSpan={9} className="mute" style={{ textAlign: 'center', padding: '28px 12px', fontSize: 13.5 }}>
+                                        {!holdingsLoaded
+                                            ? (loadError ? "Holdings couldn't be loaded." : 'Loading holdings…')
+                                            : investmentAccounts.length === 0
+                                                ? 'No investment account yet. Add one on the Accounts page, then record a buy here.'
+                                                : 'No holdings yet. Record a buy to add one.'}
+                                    </td>
+                                </tr>
+                            )}
                             {live.map((h) => {
                                 const fromTrade = h.priceSource === 'trade';
                                 const pxNote = fromTrade ? 'last trade price' : h.priceDate ? `as of ${dayLabel(h.priceDate)}` : '';

@@ -19,12 +19,34 @@ import {
     ReconciliationInput,
 } from './types';
 import { DataService, getDataService } from './services/data-service';
+import { ApiError, ApiErrorKind } from './services/api-service';
 import { useAppAuth } from './auth';
+
+/** Why loading failed: an ApiError kind, or 'unknown' (e.g. a bug in local mode). */
+export type LoadErrorKind = ApiErrorKind | 'unknown';
+
+interface LoadError {
+    message: string;
+    kind: LoadErrorKind;
+}
+
+function toLoadError(err: unknown, fallback: string): LoadError {
+    return {
+        message: err instanceof Error ? err.message : fallback,
+        kind: err instanceof ApiError ? err.kind : 'unknown',
+    };
+}
 
 interface FinanceContextType {
     state: FinanceState;
     isLoaded: boolean;
+    /** The first load failed; the app has no data to show. */
     error: string | null;
+    errorKind: LoadErrorKind | null;
+    /** A change was saved, but reloading the data afterwards failed, so what is shown may be stale. */
+    refreshError: string | null;
+    /** Load everything again from the data source (shows the loading state). */
+    reload: () => Promise<void>;
     addAccount: (account: AccountInput) => Promise<void>;
     updateAccount: (id: string, updates: Partial<Account>) => Promise<void>;
     deleteAccount: (id: string) => Promise<void>;
@@ -55,57 +77,94 @@ const FinanceContext = createContext<FinanceContextType | undefined>(undefined);
 export function FinanceProvider({ children }: { children: React.ReactNode }) {
     const [state, setState] = useState<FinanceState>(EMPTY_STATE);
     const [isLoaded, setIsLoaded] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    const [error, setError] = useState<LoadError | null>(null);
+    const [refreshError, setRefreshError] = useState<string | null>(null);
 
     // Clerk's getToken in API mode, a no-op in local mode (see lib/auth.tsx).
     // Already stable, so it is safe as an effect dependency.
     const { getToken: stableGetToken } = useAppAuth();
 
+    type LoadResult = { data: FinanceState } | { error: unknown };
+
+    const fetchAll = useCallback(
+        (): Promise<LoadResult> =>
+            getDataService(stableGetToken).fetchState().then((data) => ({ data }), (error: unknown) => ({ error })),
+        [stableGetToken],
+    );
+
+    const settle = useCallback((result: LoadResult) => {
+        if ('data' in result) {
+            setState(result.data);
+            setError(null);
+            setRefreshError(null);
+        } else {
+            console.error("Failed to load data:", result.error);
+            setError(toLoadError(result.error, "Failed to load data"));
+        }
+        // Always exit the loading state so the UI can surface the error
+        // instead of spinning indefinitely.
+        setIsLoaded(true);
+    }, []);
+
     // Initialize data on mount
     useEffect(() => {
-        const loadData = async () => {
-            try {
-                const service = getDataService(stableGetToken);
-                const data = await service.fetchState();
-                setState(data);
-            } catch (err: unknown) {
-                console.error("Failed to load data:", err);
-                setError(err instanceof Error ? err.message : "Failed to load data");
-            } finally {
-                // Always exit the loading state so the UI can surface the error
-                // instead of spinning indefinitely.
-                setIsLoaded(true);
-            }
-        };
+        let cancelled = false;
+        fetchAll().then((result) => { if (!cancelled) settle(result); });
+        return () => { cancelled = true; };
+    }, [fetchAll, settle]);
 
-        loadData();
-    }, [stableGetToken]);
+    const reload = useCallback(async () => {
+        setIsLoaded(false);
+        settle(await fetchAll());
+    }, [fetchAll, settle]);
 
     /**
      * Run a mutation, then reload all state. Balances, current values and
      * base-currency amounts are derived (by the server in API mode), so the UI
      * never computes them optimistically: it shows what the source of truth says.
+     *
+     * Only a failed mutation rejects. If the mutation succeeded but the reload
+     * after it fails, the change is saved: rejecting would tell the user it
+     * failed and invite a duplicate, so it is reported as refreshError instead.
      */
     const mutate = useCallback(
         async (label: string, action: (service: DataService) => Promise<unknown>) => {
             const service = getDataService(stableGetToken);
             try {
                 await action(service);
-                setState(await service.fetchState());
             } catch (err) {
                 console.error(`Failed to ${label}`, err);
                 throw err;
+            }
+            try {
+                setState(await service.fetchState());
+                setRefreshError(null);
+            } catch (err) {
+                console.error(`Saved, but reloading after "${label}" failed`, err);
+                setRefreshError(toLoadError(err, 'Could not reload your data.').message);
             }
         },
         [stableGetToken],
     );
 
-    const service = () => getDataService(stableGetToken);
+    // Stable identities: pages list these as effect dependencies, so a new
+    // function on every provider render would refetch on every tab switch.
+    const getNetWorthSeries = useCallback(
+        (q?: NetWorthQuery) => getDataService(stableGetToken).getNetWorthSeries(q),
+        [stableGetToken],
+    );
+    const getHoldings = useCallback(
+        (d?: string) => getDataService(stableGetToken).getHoldings(d),
+        [stableGetToken],
+    );
 
     const value: FinanceContextType = {
         state,
         isLoaded,
-        error,
+        error: error?.message ?? null,
+        errorKind: error?.kind ?? null,
+        refreshError,
+        reload,
         addAccount: (a) => mutate('create account', (s) => s.createAccount(a)),
         updateAccount: (id, u) => mutate('update account', (s) => s.updateAccount(id, u)),
         deleteAccount: (id) => mutate('delete account', (s) => s.deleteAccount(id)),
@@ -127,8 +186,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         startReconciliation: (r) => mutate('start reconciliation', (s) => s.createReconciliation(r)),
         closeReconciliation: (id, actual) => mutate('close reconciliation', (s) => s.closeReconciliation(id, actual)),
         discardReconciliation: (id) => mutate('discard reconciliation', (s) => s.deleteReconciliation(id)),
-        getNetWorthSeries: (q) => service().getNetWorthSeries(q),
-        getHoldings: (d) => service().getHoldings(d),
+        getNetWorthSeries,
+        getHoldings,
     };
 
     return <FinanceContext.Provider value={value}>{children}</FinanceContext.Provider>;
