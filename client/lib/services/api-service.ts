@@ -79,6 +79,8 @@ interface ApiTransaction {
     entry_type: Transaction['entryType'];
     reconciliation_status: Transaction['reconciliationStatus'];
     is_adjustment: boolean;
+    is_backdated: boolean;
+    reconciliation_session: string | null;
     transfer_group: string | null;
     transfer_role: Transaction['transferRole'];
 }
@@ -267,6 +269,8 @@ export class ApiService implements DataService {
         entryType: t.entry_type,
         reconciliationStatus: t.reconciliation_status,
         isAdjustment: t.is_adjustment,
+        isBackdated: t.is_backdated,
+        reconciliationSessionId: t.reconciliation_session,
         transferGroup: t.transfer_group,
         transferRole: t.transfer_role,
     });

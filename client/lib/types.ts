@@ -75,6 +75,10 @@ export interface Transaction {
     entryType?: 'exact' | 'estimated' | 'manual';
     reconciliationStatus?: 'pending' | 'cleared' | 'adjusted';
     isAdjustment?: boolean;
+    /** Excluded from a reconciliation's expected balance. Stored by the server; nothing sets it automatically yet. */
+    isBackdated?: boolean;
+    /** On an adjustment entry: the reconciliation session whose close created it. */
+    reconciliationSessionId?: string | null;
     transferGroup?: string | null;
     transferRole?: TransferRole | null;
     /** The amount in the base currency at the transaction date's FX rate. Null when no rate exists. */
