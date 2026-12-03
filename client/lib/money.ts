@@ -56,6 +56,29 @@ export function parseDecimal(value: string | number | null | undefined): number 
     return Number.isFinite(n) ? n : 0;
 }
 
+/**
+ * A non-money decimal (FX rate, quantity, unit price) as a plain string with
+ * at most `places` decimals, rounded half away from zero. The API's
+ * DecimalFields reject extra decimals with a 400, and String(n) can produce
+ * exponent notation ("1e-7"), so values are normalised here before sending.
+ */
+export function toApiDecimal(value: number, places: number): string {
+    if (!Number.isFinite(value)) return '0';
+    const abs = Math.abs(value);
+    const text = String(abs);
+    // Scale via the decimal string, as toCents does, to avoid 1.005 * 100 = 100.4999...
+    const scaled = Math.round(text.includes('e') ? abs * 10 ** places : Number(`${text}e${places}`));
+    if (!Number.isSafeInteger(scaled)) {
+        // Too large to scale exactly; toFixed is precise enough at this size.
+        return value.toFixed(places).replace(/\.?0+$/, '');
+    }
+    const digits = String(scaled).padStart(places + 1, '0');
+    const whole = digits.slice(0, digits.length - places);
+    const frac = digits.slice(digits.length - places).replace(/0+$/, '');
+    const sign = value < 0 && scaled !== 0 ? '-' : '';
+    return `${sign}${whole}${frac ? `.${frac}` : ''}`;
+}
+
 /** Sum money values exactly. */
 export function sumMoney(values: Iterable<number | null | undefined>): number {
     let cents = 0;

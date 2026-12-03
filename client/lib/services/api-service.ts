@@ -18,7 +18,12 @@ import {
     ReconciliationInput,
 } from '../types';
 import { DataService, TokenGetter } from './data-service';
-import { parseDecimal, parseMoney, parseMoneyOrNull, toApiMoney } from '../money';
+import { parseDecimal, parseMoney, parseMoneyOrNull, toApiDecimal, toApiMoney } from '../money';
+
+// decimal_places of the backend's non-money DecimalFields. Sending more is a 400.
+const RATE_PLACES = 8;      // fx.FxRate.rate
+const QUANTITY_PLACES = 8;  // investments.InvestmentTransaction.quantity
+const UNIT_PRICE_PLACES = 6; // investments.InvestmentTransaction.price, investments.Price.close
 
 /**
  * Why a request failed, so the UI can offer the right way out:
@@ -414,7 +419,7 @@ export class ApiService implements DataService {
     }
 
     async createFxRate(r: Omit<FxRate, 'id'>): Promise<FxRate> {
-        return this.mapFxRate(await this.post<ApiFxRate>('/fx-rates/', { currency: r.currency, date: r.date, rate: String(r.rate) }));
+        return this.mapFxRate(await this.post<ApiFxRate>('/fx-rates/', { currency: r.currency, date: r.date, rate: toApiDecimal(r.rate, RATE_PLACES) }));
     }
 
     async deleteFxRate(id: string): Promise<void> {
@@ -442,7 +447,7 @@ export class ApiService implements DataService {
     }
 
     async createPrice(p: Omit<Price, 'id'>): Promise<Price> {
-        return this.mapPrice(await this.post<ApiPrice>('/prices/', { security: p.securityId, date: p.date, close: String(p.close) }));
+        return this.mapPrice(await this.post<ApiPrice>('/prices/', { security: p.securityId, date: p.date, close: toApiDecimal(p.close, UNIT_PRICE_PLACES) }));
     }
 
     async deletePrice(id: string): Promise<void> {
@@ -455,8 +460,8 @@ export class ApiService implements DataService {
             security: t.securityId,
             date: t.date,
             kind: t.kind,
-            quantity: String(t.quantity ?? 0),
-            price: String(t.price ?? 0),
+            quantity: toApiDecimal(t.quantity ?? 0, QUANTITY_PLACES),
+            price: toApiDecimal(t.price ?? 0, UNIT_PRICE_PLACES),
             fees: toApiMoney(t.fees ?? 0),
             amount: t.amount === undefined ? null : toApiMoney(t.amount),
             cash_account: t.cashAccountId || null,
