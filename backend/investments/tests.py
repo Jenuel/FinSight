@@ -85,6 +85,17 @@ class InvestmentTests(APITestCase):
         dividend_leg = Transaction.objects.get(category='Dividends')
         self.assertTrue(dividend_leg.is_cashflow)
 
+    def test_market_value_flows_into_net_worth(self):
+        self.trade(kind='buy', quantity='10', price='100', date='2026-01-10', cash_account=self.usd_cash.id)
+        Price.objects.create(security=self.vt, date=date(2026, 1, 31), close=D('110'))
+        FxRate.objects.create(user=self.user, currency='USD', date=date(2026, 1, 1), rate=D('56'))
+        r = self.client.get(reverse('net-worth'), {'from': '2026-01-01', 'to': '2026-01-31'})
+        (point,) = r.data['points']
+        # cash: 100000 PHP + (5000-1000) USD*56 ; holdings: 1100 USD*56
+        self.assertEqual(point['assets'], str(D('100000') + D('4000') * 56 + D('1100') * 56) + '.00')
+        broker = next(a for a in r.data['accounts'] if a['name'] == 'Broker')
+        self.assertEqual(broker['value'], '1100.00')
+
     def test_delete_reverses_cash_and_guards_later_sells(self):
         buy = self.trade(kind='buy', quantity='2', price='100', cash_account=self.usd_cash.id).data
         self.trade(kind='sell', quantity='2', price='100', date='2026-03-01')

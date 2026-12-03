@@ -1,13 +1,33 @@
 from decimal import Decimal
 
+from django.db import transaction as db_transaction
+from django.utils import timezone
 from rest_framework import serializers
 from django.contrib.auth.models import User
-from .models import Account
+
+from fx.services import MissingRateError
+from .fields import CurrencyCodeField
+from .models import Account, ValuationEntry
+
 
 class UserMinimalSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ['id', 'username', 'email']
+
+
+def valuer_from_context(context):
+    """One Valuer per request: it loads the user's whole ledger once."""
+    from networth.services import Valuer
+
+    valuer = context.get('valuer')
+    if valuer is None:
+        request = context.get('request')
+        if not request or not request.user.is_authenticated:
+            return None
+        valuer = context['valuer'] = Valuer(request.user)
+    return valuer
+
 
 class AccountSerializer(serializers.ModelSerializer):
     userid = serializers.CharField(source='user_id', read_only=True)
@@ -18,14 +38,26 @@ class AccountSerializer(serializers.ModelSerializer):
     # so it is read-only on both create and update. An opening balance is instead
     # supplied once, at creation, via `initial_balance`.
     balance = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
+    opening_balance = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
     initial_balance = serializers.DecimalField(
-        max_digits=12,
+        max_digits=14,
         decimal_places=2,
         write_only=True,
         required=False,
         default=Decimal('0.00'),
-        help_text='Opening balance. Accepted only on create; ignored on update.',
+        help_text=(
+            'Opening balance on `opened_on`. Accepted only on create; ignored on update. '
+            'For a manually valued account (property, vehicle) it becomes the first valuation.'
+        ),
     )
+    currency = CurrencyCodeField(required=False)
+    classification = serializers.CharField(read_only=True)
+    valuation_mode = serializers.CharField(read_only=True)
+    # What the account is worth today in its own currency: the ledger balance,
+    # the latest manual valuation, or the market value of its holdings.
+    current_value = serializers.SerializerMethodField()
+    # The same, in the base currency (PHP). Null when an FX rate is missing.
+    current_value_base = serializers.SerializerMethodField()
 
     class Meta:
         model = Account
@@ -34,9 +66,15 @@ class AccountSerializer(serializers.ModelSerializer):
             'userid',
             'name',
             'balance',
+            'opening_balance',
             'initial_balance',
+            'opened_on',
             'currency',
             'account_type',
+            'classification',
+            'valuation_mode',
+            'current_value',
+            'current_value_base',
             'color',
             'icon',
             'created_at',
@@ -44,12 +82,106 @@ class AccountSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['created_at', 'updated_at']
 
+    def _values(self, obj):
+        cache = self.context.setdefault('_account_values', {})
+        if obj.pk not in cache:
+            valuer = valuer_from_context(self.context)
+            today = timezone.localdate()
+            value = value_base = None
+            if valuer is not None:
+                # The valuer was loaded before this object may have changed
+                # (create/update responses), so value ledger accounts from the
+                # object itself and only use the valuer for the other modes.
+                try:
+                    if obj.valuation_mode == 'ledger':
+                        value = obj.balance
+                    else:
+                        value = valuer.value(obj, today)
+                    value_base = valuer.rates.convert(value, obj.currency, today)
+                except MissingRateError:
+                    pass
+            cache[obj.pk] = (value, value_base)
+        return cache[obj.pk]
+
+    def get_current_value(self, obj):
+        value = self._values(obj)[0]
+        return None if value is None else str(value)
+
+    def get_current_value_base(self, obj):
+        value = self._values(obj)[1]
+        return None if value is None else str(value)
+
+    def validate_currency(self, value):
+        if self.instance and value != self.instance.currency and self.instance.has_activity():
+            raise serializers.ValidationError(
+                'Currency cannot change once the account has transactions, valuations or trades: '
+                'every recorded amount is in the current currency.'
+            )
+        return value
+
+    def validate_account_type(self, value):
+        if (
+            self.instance
+            and Account.valuation_mode_for(value) != self.instance.valuation_mode
+            and self.instance.has_activity()
+        ):
+            raise serializers.ValidationError(
+                f'An account with activity cannot switch from {self.instance.valuation_mode} '
+                f'to {Account.valuation_mode_for(value)} valuation. Create a new account instead.'
+            )
+        return value
+
+    def validate(self, attrs):
+        if self.instance is None:
+            mode = Account.valuation_mode_for(attrs.get('account_type', 'cash'))
+            if mode == 'market' and attrs.get('initial_balance'):
+                raise serializers.ValidationError({
+                    'initial_balance': 'Investment accounts start empty; record buys to add holdings.'
+                })
+        return attrs
+
     def create(self, validated_data):
-        validated_data['balance'] = validated_data.pop('initial_balance', Decimal('0.00'))
-        return super().create(validated_data)
+        initial = validated_data.pop('initial_balance', Decimal('0.00')) or Decimal('0.00')
+        mode = Account.valuation_mode_for(validated_data.get('account_type', 'cash'))
+        with db_transaction.atomic():
+            if mode == 'ledger':
+                validated_data['balance'] = initial
+                validated_data['opening_balance'] = initial
+            account = super().create(validated_data)
+            if mode == 'manual' and initial:
+                ValuationEntry.objects.create(account=account, date=account.opened_on, value=initial)
+        return account
 
     def update(self, instance, validated_data):
         # Drop it rather than error: the field is meaningless post-creation, and a
         # client echoing back a full object shouldn't get a 400 for it.
         validated_data.pop('initial_balance', None)
         return super().update(instance, validated_data)
+
+
+class ValuationEntrySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ValuationEntry
+        fields = ['id', 'account', 'date', 'value', 'note', 'created_at']
+        read_only_fields = ['created_at']
+        validators = []
+
+    def validate_account(self, value):
+        request = self.context.get('request')
+        if not request or value.user != request.user:
+            raise serializers.ValidationError('Account not found.')
+        if value.valuation_mode != 'manual':
+            raise serializers.ValidationError(
+                f'{value.name} is valued from its {value.valuation_mode}, not by hand.'
+            )
+        return value
+
+    def validate(self, attrs):
+        account = attrs.get('account', getattr(self.instance, 'account', None))
+        on_date = attrs.get('date', getattr(self.instance, 'date', None))
+        clash = ValuationEntry.objects.filter(account=account, date=on_date)
+        if self.instance:
+            clash = clash.exclude(pk=self.instance.pk)
+        if clash.exists():
+            raise serializers.ValidationError({'date': f'{account.name} already has a value for {on_date}.'})
+        return attrs
