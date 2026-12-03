@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useMemo } from 'react';
 import { useAuth, useClerk, useSignIn, useSignUp, useUser } from '@clerk/nextjs';
-import { IS_API_MODE } from './services/data-service';
+import { IS_API_MODE, type TokenGetter } from './services/data-service';
 
 /**
  * The one place the app touches Clerk.
@@ -20,7 +20,7 @@ export interface AppAuth {
   /** Signed in to Clerk (always false in local mode, which has its own login flag). */
   isSignedIn: boolean;
   email: string;
-  getToken: () => Promise<string | null>;
+  getToken: TokenGetter;
   signOut: () => Promise<void>;
   /** Clerk sign-in / sign-up resources; null in local mode. */
   signIn: ReturnType<typeof useSignIn>['signIn'] | null;
@@ -49,7 +49,10 @@ function ClerkAuthBridge({ children }: { children: React.ReactNode }) {
   const { signIn } = useSignIn();
   const { signUp } = useSignUp();
 
-  const stableGetToken = useCallback(() => getToken(), [getToken]);
+  const stableGetToken = useCallback<TokenGetter>(
+    (options) => getToken(options?.skipCache ? { skipCache: true } : undefined),
+    [getToken],
+  );
   const stableSignOut = useCallback(async () => { await signOut(); }, [signOut]);
 
   const value = useMemo<AppAuth>(() => ({

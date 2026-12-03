@@ -17,8 +17,28 @@ import {
     ReconciliationSession,
     ReconciliationInput,
 } from '../types';
-import { DataService } from './data-service';
+import { DataService, TokenGetter } from './data-service';
 import { parseDecimal, parseMoney, parseMoneyOrNull, toApiMoney } from '../money';
+
+/**
+ * Why a request failed, so the UI can offer the right way out:
+ *   network - the server could not be reached (down, wrong URL, CORS, offline)
+ *   auth    - no valid session (signed out, or the token was rejected twice)
+ *   http    - the server answered with an error (validation 400, 404, 5xx)
+ */
+export type ApiErrorKind = 'network' | 'auth' | 'http';
+
+export class ApiError extends Error {
+    constructor(
+        message: string,
+        readonly kind: ApiErrorKind,
+        /** HTTP status, or null when no response arrived. */
+        readonly status: number | null,
+    ) {
+        super(message);
+        this.name = 'ApiError';
+    }
+}
 
 // Shapes of the JSON the Django API returns. Money arrives as decimal strings;
 // every mapper parses it exactly (lib/money) rather than with parseFloat.
@@ -94,33 +114,43 @@ type Payload = Record<string, unknown>;
 
 export class ApiService implements DataService {
     private baseUrl: string;
-    private getToken: () => Promise<string | null>;
+    private getToken: TokenGetter;
 
-    constructor(getToken: () => Promise<string | null>) {
+    constructor(getToken: TokenGetter) {
         this.baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api';
         this.getToken = getToken;
     }
 
+    /**
+     * Every API call goes through here: it attaches the Clerk token, retries a
+     * 401 once with a fresh token, and turns failures into an ApiError.
+     */
     private async request<T>(endpoint: string, options?: RequestInit): Promise<T> {
-        const url = `${this.baseUrl}${endpoint}`;
+        let response = await this.send(endpoint, options, false);
 
-        const token = await this.getToken();
-        const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-            ...(options?.headers as Record<string, string>),
-        };
-        if (token) {
-            headers['Authorization'] = `Bearer ${token}`;
+        // Clerk hands out short-lived tokens from a cache, so a 401 usually
+        // means the cached one expired in flight. The backend rejects a bad
+        // token before running the view, so repeating even a POST is safe.
+        if (response.status === 401) {
+            response = await this.send(endpoint, options, true);
+        }
+        if (response.status === 401) {
+            throw new ApiError('Your session has expired. Sign in again to continue.', 'auth', 401);
         }
 
-        const response = await fetch(url, { ...options, headers });
-
         if (!response.ok) {
-            let errorMessage = `API Error: ${response.status} ${response.statusText}`;
+            let message = '';
             try {
-                errorMessage = ApiService.readableError(await response.json()) || errorMessage;
-            } catch {}
-            throw new Error(errorMessage);
+                message = ApiService.readableError(await response.json());
+            } catch {
+                // Not JSON (e.g. Django's HTML error page on a 500).
+            }
+            if (!message || response.status >= 500) {
+                message = response.status >= 500
+                    ? `The FinSight server hit an error (${response.status}). Try again in a moment.`
+                    : `Request failed (${response.status} ${response.statusText}).`;
+            }
+            throw new ApiError(message, 'http', response.status);
         }
 
         if (response.status === 204) {
@@ -128,6 +158,36 @@ export class ApiService implements DataService {
         }
 
         return response.json();
+    }
+
+    private async send(endpoint: string, options: RequestInit | undefined, freshToken: boolean): Promise<Response> {
+        const token = await this.getToken(freshToken ? { skipCache: true } : undefined);
+        if (!token) {
+            // Every endpoint but /health/ requires a session; don't send a
+            // request that can only come back 401.
+            throw new ApiError('You are signed out. Sign in again to continue.', 'auth', null);
+        }
+
+        const headers: Record<string, string> = {
+            Accept: 'application/json',
+            ...(options?.headers as Record<string, string>),
+            Authorization: `Bearer ${token}`,
+        };
+        if (options?.body !== undefined) {
+            headers['Content-Type'] = 'application/json';
+        }
+
+        try {
+            return await fetch(`${this.baseUrl}${endpoint}`, { ...options, headers });
+        } catch {
+            // fetch only rejects when no response arrived: server down, wrong
+            // NEXT_PUBLIC_API_URL, a CORS rejection, or the browser is offline.
+            throw new ApiError(
+                `Can't reach the FinSight server at ${this.baseUrl}. Check that it is running and try again.`,
+                'network',
+                null,
+            );
+        }
     }
 
     /** Turn DRF's {"field": ["msg"]} / {"detail": "msg"} into one readable line. */

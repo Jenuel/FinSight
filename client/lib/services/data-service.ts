@@ -71,6 +71,12 @@ import { ApiService } from './api-service';
 export const DATA_SOURCE = process.env.NEXT_PUBLIC_DATA_SOURCE || 'local';
 export const IS_API_MODE = DATA_SOURCE === 'api';
 
+/**
+ * Returns the Clerk session token, or null when signed out. `skipCache` forces
+ * a fresh token from Clerk instead of the cached one (used to retry a 401).
+ */
+export type TokenGetter = (options?: { skipCache?: boolean }) => Promise<string | null>;
+
 // LocalStorageService is stateless and can be a singleton.
 // ApiService requires a per-render getToken function, so it is instantiated in context.
 let localServiceInstance: LocalStorageService | null = null;
@@ -84,7 +90,7 @@ export function isBrowserStorageMode(): boolean {
     return !IS_API_MODE || isGuestSession();
 }
 
-export function getDataService(getToken?: () => Promise<string | null>): DataService {
+export function getDataService(getToken?: TokenGetter): DataService {
     if (IS_API_MODE && !isGuestSession()) {
         if (!getToken) {
             throw new Error('getDataService: getToken is required when NEXT_PUBLIC_DATA_SOURCE=api');
