@@ -1,0 +1,7 @@
+.env
+.env.*
+!.env.example
+!.env.production.example
+
+# Claude Code personal settings (the rest of .claude/ is shared)
+.claude/settings.local.json
