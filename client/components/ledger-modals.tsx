@@ -15,7 +15,7 @@ import { PathIcon, useAction, useConfirm, useToast } from '@/components/ui/bits'
  * (new / edit), the transfer slip and the locked-entry sheet. Markup follows the
  * design; deletes go through the shared confirm sheet (components/ui/bits.tsx).
  *
- * Motion kept from client/ (see MOTION.md):
+ * Motion (see docs/motion.md):
  *   every dialog            ModalShell: fade-in wrapper, scrim transition-opacity,
  *                           panel animate-fade-in-up + transition-all duration-200
  *   close buttons           transition-all duration-150 (CloseButton)

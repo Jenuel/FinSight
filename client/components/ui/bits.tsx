@@ -35,7 +35,7 @@ export function WarnIcon({ size = 18 }: { size?: number }) {
 
 export function ErrorNote({ message }: { message: string | null | undefined }) {
     if (!message) return null;
-    // frontend/'s ErrorNote and inline error boxes had no motion; neither does this.
+    // Error notes have no motion (docs/motion.md).
     return <p className="err" role="alert">{message}</p>;
 }
 

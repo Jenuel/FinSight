@@ -6,16 +6,13 @@
 /*
  * FinSight "passbook" redesign (Claude Design: FinSight UI redesign).
  *
- * MOTION RULE for this app (see MOTION.md): every element that plays the role
- * of an element in frontend/ keeps that element's motion exactly (keyframes,
- * duration, easing, delay, trigger). The design's own motion is only used on
- * elements that have no counterpart in frontend/. Motion values below are
- * therefore copied from frontend/, not from the design file, unless a comment
- * says "design motion (new element)".
+ * MOTION RULE (see docs/motion.md): interface motion is fixed; keep keyframes,
+ * duration, easing, delay and trigger exactly as they are. Decorative motion is
+ * marked "design motion (new element)" and honours prefers-reduced-motion.
  *
  * Tailwind's default transition is 150ms cubic-bezier(0.4, 0, 0.2, 1); the
- * frontend/ utilities `transition-all`, `transition-colors` etc. rely on it, so
- * component classes that stand in for them use the same values.
+ * `transition-all`, `transition-colors` etc. utilities rely on it, so component
+ * classes use the same values.
  */
 
 /* ---------- tokens ---------- */
@@ -46,7 +43,7 @@
   --plum-bg: #ECE6F7;
   --scrim: rgba(8, 22, 17, .55);
 
-  /* frontend/ motion tokens, reused verbatim */
+  /* motion tokens (docs/motion.md) */
   --ease-fs: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-tw: cubic-bezier(0.4, 0, 0.2, 1);
 }
@@ -133,8 +130,8 @@
 
 @layer components {
   /* Static rules are the design's (Main.dc.html) verbatim, unscoped from `.app`.
-     Motion declarations are client/'s existing motion unless marked
-     "design motion (new element)"; see MOTION.md. */
+     Motion declarations are interface motion unless marked
+     "design motion (new element)"; see docs/motion.md. */
 
   /* ---------- type & layout helpers ---------- */
   .h { font-family: var(--font-heading); font-weight: 600; letter-spacing: -.02em; margin: 0; }

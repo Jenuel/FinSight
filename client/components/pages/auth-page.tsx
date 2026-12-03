@@ -12,7 +12,7 @@ interface AuthPageProps {
 const DEMO_EMAIL = 'demo@finsight.com';
 
 /**
- * Motion carried over from frontend/components/pages/auth-page.tsx:
+ * Motion (docs/motion.md):
  *   auth card            animate-fade-in-up         (-> the form column)
  *   button spinners      animate-spin
  *   sign in / register   was a .seg toggle (150ms); the design switches with text links
@@ -23,7 +23,7 @@ const DEMO_EMAIL = 'demo@finsight.com';
  *   back link            transition-colors
  *   inputs / buttons     <Input> transition-all duration-200 (.in), <Button> (.btn)
  * New in the redesign (design motion): passbook illustration (float) and its stamp (slam).
- * Clerk calls are unchanged from frontend/; they now arrive through useAppAuth() (lib/auth.tsx).
+ * Clerk calls arrive through useAppAuth() (lib/auth.tsx).
  */
 export function AuthPage({ onLoginSuccess }: AuthPageProps) {
   const [isSignUp, setIsSignUp] = useState(false);
@@ -182,7 +182,7 @@ export function AuthPage({ onLoginSuccess }: AuthPageProps) {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '40px 16px' }}>
         <div className="animate-fade-in-up" style={{ width: '100%', maxWidth: 400, display: 'flex', flexDirection: 'column', gap: 18 }}>
           {!IS_API_MODE ? (
-            // Local mode: one-click demo (same behaviour as frontend/).
+            // Local mode: one-click demo.
             <div className="col" style={{ gap: 18 }}>
               <div className="col" style={{ gap: 6 }}>
                 <h1 className="h" style={{ fontSize: 30 }}>Open the demo</h1>

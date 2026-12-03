@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 /**
  * Overlay, Esc handling and body scroll lock for every dialog.
  *
- * Motion is copied from frontend/components/ui/modal.tsx and must stay identical:
+ * Motion is fixed (docs/motion.md):
  *   wrapper  `animate-fade-in`                           (fadeIn .3s cubic-bezier(.16,1,.3,1))
  *   backdrop `transition-opacity`                        (150ms default ease)
  *   dialog   `animate-fade-in-up transition-all duration-200`
@@ -78,7 +78,7 @@ export function CloseButton({ onClick }: { onClick: () => void }) {
     );
 }
 
-/** A plain sheet: title, body, footer actions. Replaces frontend/'s <Modal>. */
+/** A plain sheet: title, body, footer actions. */
 export function Sheet({
     open,
     onClose,

@@ -27,7 +27,7 @@ export default function Home() {
 
   const { isLoaded: isClerkLoaded, isSignedIn: isClerkSignedIn, email: clerkEmail, signOut: clerkSignOut } = useAppAuth();
 
-  // Login gating: identical to frontend/app/page.tsx. Reading localStorage after
+  // Login gating (docs/auth.md). Reading localStorage after
   // mount keeps the server render on the init loader (its ping/pulse motion).
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
@@ -82,7 +82,7 @@ export default function Home() {
 
   const initializing = IS_API_MODE ? !isClerkLoaded : isLocalLoggedIn === null;
   if (initializing) {
-    // Motion carried over from frontend/: ping ring, pulsing mark, pulsing label.
+    // Motion (docs/motion.md): ping ring, pulsing mark, pulsing label.
     return (
       <div className="w-full flex flex-col items-center justify-center gap-4" style={{ minHeight: '100vh', background: 'var(--bg)' }}>
         <div className="relative w-12 h-12 flex items-center justify-center">
@@ -148,7 +148,7 @@ function AppShell({
   // Rendered on the client only (this page is a client component behind auth).
   const [today] = useState(() => headerDate());
 
-  // N opens the quick log from anywhere (frontend/: same key, same input guard).
+  // N opens the quick log from anywhere, except while typing in a field.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const activeEl = document.activeElement;
@@ -192,7 +192,7 @@ function AppShell({
   }, [activeTab, onTabChange, userEmail, isGuest, onLogout]);
 
   return (
-    // animate-fade-in: carried over from frontend/'s app root.
+    // animate-fade-in on the app root (docs/motion.md).
     <div className="animate-fade-in" style={{ display: 'flex', flexWrap: 'wrap', minHeight: '100vh' }}>
       <Sidebar activeTab={activeTab} onTabChange={onTabChange} userEmail={userEmail} onLogout={onLogout} />
 
@@ -259,7 +259,7 @@ function Sidebar({
           <Brandmark size={30} />
           <span className="h brandword" style={{ fontSize: 20 }}>FinSight</span>
         </button>
-        {/* Mobile menu toggle: frontend/ `transition-colors`. Only shown below 821px. */}
+        {/* Mobile menu toggle: `transition-colors`. Only shown below 821px. */}
         <button
           onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
           className="min-[821px]:hidden p-2 rounded-xl transition-colors hover:bg-white/10"
@@ -271,7 +271,7 @@ function Sidebar({
         </button>
       </div>
 
-      {/* Mobile drawer: frontend/ `animate-fade-in`; its sign-out keeps `transition-all`. */}
+      {/* Mobile drawer: `animate-fade-in`; its sign-out keeps `transition-all`. */}
       {isMobileMenuOpen && (
         <div className="min-[821px]:hidden animate-fade-in col" style={{ gap: 10, padding: 14, borderRadius: 14, background: 'var(--spine2)' }}>
           <span style={{ fontSize: 12.5, color: 'var(--side-ink)' }}>Net worth, PHP</span>
@@ -298,7 +298,7 @@ function Sidebar({
             <button
               key={item.id}
               onClick={() => { onTabChange(item.id); setIsMobileMenuOpen(false); }}
-              // frontend/: sidebar items `transition-all duration-200`, mobile drawer items `transition-all` (150ms).
+              // Sidebar items `transition-all duration-200`, mobile drawer items `transition-all` (150ms).
               className={`nav group transition-all duration-200 max-[820px]:duration-150 ${isActive ? 'on' : ''}`}
               aria-current={isActive ? 'page' : undefined}
             >
@@ -327,7 +327,7 @@ function Sidebar({
           <span style={{ width: 32, height: 32, borderRadius: '50%', background: 'var(--spine2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 13, flex: 'none' }}>{initial}</span>
           <div className="grow" style={{ display: 'flex', flexDirection: 'column' }}>
             <span style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{userEmail || 'Demo user'}</span>
-            {/* Sign out: frontend/ header sign-out button `transition-all duration-200`. */}
+            {/* Sign out: `transition-all duration-200`. */}
             <button onClick={onLogout} className="transition-all duration-200 hover:text-white" style={{ textAlign: 'left', background: 'transparent', border: 0, padding: 0, color: 'var(--side-ink)', font: '500 12.5px var(--font-sans)', cursor: 'pointer', textDecoration: 'underline' }}>
               Sign out
             </button>
@@ -380,7 +380,7 @@ function MainContent({ renderPage, onSignInAgain }: { renderPage: () => React.Re
   }
 
   if (!isLoaded) {
-    // Motion carried over from frontend/: fade-in container, ping ring, spinning tile.
+    // Motion (docs/motion.md): fade-in container, ping ring, spinning tile.
     return (
       <div className="flex flex-col items-center justify-center text-center gap-4 animate-fade-in" role="status" aria-label="Loading your ledger" style={{ minHeight: '50vh' }}>
         <div className="relative w-14 h-14 flex items-center justify-center">

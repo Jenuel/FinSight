@@ -47,8 +47,8 @@ export default function RootLayout({
       className={`${sansFont.variable} ${headingFont.variable} ${monoFont.variable} h-full antialiased`}
     >
       <head>
-        {/* Same key and storage as frontend/. The redesign defaults to light;
-            a saved 'dark' preference still wins. */}
+        {/* Theme from localStorage['finsight-theme']. Defaults to light;
+            a saved 'dark' preference wins. */}
         <script
           dangerouslySetInnerHTML={{
             __html: `
@@ -61,7 +61,7 @@ export default function RootLayout({
           }}
         />
       </head>
-      {/* transition-colors duration-200: carried over from frontend/ (theme switch fade). */}
+      {/* transition-colors duration-200: theme switch fade (docs/motion.md). */}
       <body className="min-h-full flex flex-col transition-colors duration-200">
         <AppAuthProvider>{children}</AppAuthProvider>
       </body>
