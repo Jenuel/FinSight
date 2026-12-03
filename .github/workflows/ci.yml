@@ -69,7 +69,7 @@ jobs:
         # CORS, or drops the TLS/HSTS hardening.
         env:
           DEBUG: "False"
-          ALLOWED_HOSTS: finsight-api.hf.space
+          ALLOWED_HOSTS: finsight-api.onrender.com
           CORS_ALLOW_ALL_ORIGINS: "False"
           CORS_ALLOWED_ORIGINS: https://finsight.vercel.app
           CLERK_JWKS_URL: https://example.clerk.accounts.dev/.well-known/jwks.json

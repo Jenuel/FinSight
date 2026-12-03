@@ -1,8 +1,8 @@
 # LOCAL DEVELOPMENT ONLY.
 #
 # This file deliberately opts INTO dev mode (DEBUG=True, permissive CORS, a
-# throwaway DB password). Production is a Hugging Face Docker Space (backend,
-# see backend/README.md) + Vercel (frontend), where every secret comes from the
+# throwaway DB password). Production is a Render Docker web service (backend,
+# see render.yaml and backend/README.md) + Vercel (frontend), where every secret comes from the
 # platform dashboard. Do not deploy this file.
 
 services:
