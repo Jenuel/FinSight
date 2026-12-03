@@ -200,7 +200,7 @@ CORS_ALLOWED_ORIGINS = env_list('CORS_ALLOWED_ORIGINS')
 
 # Origins trusted for CSRF-protected (cookie-based) POSTs — in practice only the
 # Django admin, since the API authenticates with Bearer JWTs and never uses
-# session cookies. Behind an HTTPS proxy (e.g. https://<space>.hf.space) the
+# session cookies. Behind an HTTPS proxy (e.g. https://finsight-api.onrender.com) the
 # admin login form fails CSRF validation unless its origin is listed here.
 CSRF_TRUSTED_ORIGINS = env_list('CSRF_TRUSTED_ORIGINS')
 
