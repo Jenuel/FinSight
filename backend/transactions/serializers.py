@@ -49,10 +49,25 @@ class TransactionSerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at'
         ]
-        # Transfer links are only written by transactions.services, which
-        # creates every leg together; a client setting them would create a
-        # half-transfer.
-        read_only_fields = ['created_at', 'updated_at', 'transfer_group', 'transfer_role']
+        read_only_fields = [
+            'created_at',
+            'updated_at',
+            # Transfer links are only written by transactions.services, which
+            # creates every leg together; a client setting them would create a
+            # half-transfer.
+            'transfer_group',
+            'transfer_role',
+            # Reconciliation results are only written by
+            # ReconciliationSession.close(). A writable `reconciliation_session`
+            # accepted any session ID, another user's included; a writable
+            # `is_adjustment` or `reconciliation_status` let a client hide a row
+            # from a reconciliation's expected balance or mark it cleared
+            # without a statement behind it. `entry_type` and `is_backdated`
+            # stay writable: they are the user's own description of the entry.
+            'reconciliation_session',
+            'reconciliation_status',
+            'is_adjustment',
+        ]
 
     def get_amount_base(self, obj):
         book = rate_book_from_context(self.context)

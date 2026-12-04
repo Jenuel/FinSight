@@ -118,6 +118,29 @@ class TransferTests(APITestCase):
         self.assertIsNone(tx.transfer_role)
         self.assertIsNone(tx.transfer_group)
 
+    def test_client_cannot_forge_reconciliation_results(self):
+        from reconciliation.models import ReconciliationSession
+        theirs = ReconciliationSession.objects.create(account=self.foreign, period_start='2026-11-01',
+                                                      opening_balance=D('0'))
+        forged = {
+            'reconciliation_session': str(theirs.id), 'is_adjustment': True,
+            'reconciliation_status': 'cleared',
+        }
+        r = self.client.post(reverse('transaction-list'), {
+            'account': self.bank.id, 'transaction_type': 'expense', 'amount': '10.00', 'category': 'Food',
+            'entry_type': 'estimated', 'is_backdated': True, **forged,
+        }, format='json')
+        self.assertEqual(r.status_code, status.HTTP_201_CREATED)
+        tx = Transaction.objects.get(pk=r.data['id'])
+        self.assertEqual((tx.reconciliation_session, tx.is_adjustment, tx.reconciliation_status), (None, False, 'pending'))
+        # The user's own description of the entry is still theirs to set.
+        self.assertEqual((tx.entry_type, tx.is_backdated), ('estimated', True))
+
+        r = self.client.patch(reverse('transaction-detail', kwargs={'pk': tx.id}), forged, format='json')
+        self.assertEqual(r.status_code, status.HTTP_200_OK)
+        tx.refresh_from_db()
+        self.assertEqual((tx.reconciliation_session, tx.is_adjustment, tx.reconciliation_status), (None, False, 'pending'))
+
 
 class LedgerGuardTests(APITestCase):
     """The ORM paths that would skip Transaction.save()/delete() are blocked."""
