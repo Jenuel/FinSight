@@ -19,12 +19,18 @@ import { useLedgerModals } from '@/components/ledger-modals';
  * Design motion on new elements: allocation bar (.gx), "Needs a look" rows (.todo-row, .todo-dot).
  */
 export function DashboardPage({ onTabChange }: { onTabChange: (tab: TabId) => void }) {
-  const { state, getNetWorthSeries, getHoldings } = useFinance();
+  const { state, getNetWorthSeries, getHoldings, dataVersion } = useFinance();
   const { openTransaction } = useLedgerModals();
   const [currentTimestamp] = useState(() => Date.now());
   const [periodMode, setPeriodMode] = useState<'month' | '30d'>('month');
   const [nwStart, setNwStart] = useState<{ date: string; value: number } | null>(null);
   const [holdings, setHoldings] = useState<Holding[]>([]);
+  // The change line and the stale-price check are extras, so a failure doesn't
+  // block the page, but it is shown under "Needs a look" with a retry instead
+  // of silently leaving them out.
+  const [nwError, setNwError] = useState<string | null>(null);
+  const [holdingsError, setHoldingsError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
 
   const stats = useMemo(() => {
     const today = todayIso();
@@ -67,18 +73,30 @@ export function DashboardPage({ onTabChange }: { onTabChange: (tab: TabId) => vo
     const iso = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}-${String(end.getDate()).padStart(2, '0')}`;
     getNetWorthSeries({ from: iso, to: iso, interval: 'day' })
       .then((series) => {
+        if (cancelled) return;
         const point = series.points.find((p) => p.complete) ?? series.points[0];
-        if (!cancelled && point) setNwStart({ date: point.date, value: point.netWorth });
+        if (point) setNwStart({ date: point.date, value: point.netWorth });
+        setNwError(null);
       })
-      .catch(() => { /* the change line is optional */ });
+      .catch((err: unknown) => {
+        if (!cancelled) setNwError(err instanceof Error ? err.message : 'Could not load it.');
+      });
     return () => { cancelled = true; };
-  }, [getNetWorthSeries, currentTimestamp, state.transactions.length, state.accounts.length]);
+  }, [getNetWorthSeries, currentTimestamp, dataVersion, retry]);
 
   useEffect(() => {
     let cancelled = false;
-    getHoldings().then((h) => { if (!cancelled) setHoldings(h); }).catch(() => {});
+    getHoldings()
+      .then((h) => {
+        if (cancelled) return;
+        setHoldings(h);
+        setHoldingsError(null);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setHoldingsError(err instanceof Error ? err.message : 'Could not load them.');
+      });
     return () => { cancelled = true; };
-  }, [getHoldings, state.prices.length, state.investmentTransactions.length]);
+  }, [getHoldings, dataVersion, retry]);
 
   const nwChange = nwStart ? sumMoney([nw.netWorth, -nwStart.value]) : null;
   const nwPct = nwStart && nwStart.value !== 0 && nwChange !== null ? (nwChange / Math.abs(nwStart.value)) * 100 : null;
@@ -94,6 +112,13 @@ export function DashboardPage({ onTabChange }: { onTabChange: (tab: TabId) => vo
 
   const todos = useMemo(() => {
     const list: { key: string; color: string; title: string; sub: string; cta: string; go: () => void }[] = [];
+    const again = () => setRetry((n) => n + 1);
+    if (nwError) {
+      list.push({ key: 'nw-error', color: '#C2571A', title: "Couldn't load the change since last month", sub: nwError, cta: 'Retry', go: again });
+    }
+    if (holdingsError) {
+      list.push({ key: 'holdings-error', color: '#C2571A', title: "Couldn't check investment prices", sub: holdingsError, cta: 'Retry', go: again });
+    }
     const today = new Date(currentTimestamp);
     const staleCutoff = new Date(currentTimestamp - 14 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     for (const h of holdings) {
@@ -125,7 +150,7 @@ export function DashboardPage({ onTabChange }: { onTabChange: (tab: TabId) => vo
     }
     list.push({ key: 'backup', color: '#8C9A94', title: 'Back up your data', sub: lastExportLabel(), cta: 'Export', go: () => onTabChange('data') });
     return list;
-  }, [state, holdings, currentTimestamp, onTabChange]);
+  }, [state, holdings, nwError, holdingsError, currentTimestamp, onTabChange]);
 
   const net = stats.net;
 
