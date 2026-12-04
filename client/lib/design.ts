@@ -1,11 +1,11 @@
-import { AccountType, DEFAULT_CATEGORIES } from './types';
+import { AccountType, ALL_CATEGORIES } from './types';
 
 /**
  * Presentation helpers for the passbook redesign: colours, icon paths and
  * label formatting. No money math lives here (that stays in money.ts/ledger.ts).
  */
 
-/** Category colours from the design palette, keyed by DEFAULT_CATEGORIES ids. */
+/** Category colours from the design palette, keyed by ALL_CATEGORIES ids. */
 export const CATEGORY_COLORS: Record<string, string> = {
     food: '#0F7A5F',
     transport: '#2A6699',
@@ -20,6 +20,8 @@ export const CATEGORY_COLORS: Record<string, string> = {
     Fees: '#8A6F1E',
     Transfer: '#2A6699',
     Trade: '#6A4FA8',
+    Investments: '#6A4FA8',
+    Dividends: '#2FB38F',
     'Reconciliation Adjustment': '#C2571A',
     Adjustment: '#C2571A',
     salary: '#2FB38F',
@@ -47,13 +49,16 @@ const CATEGORY_LABELS: Record<string, string> = {
     'other-income': 'Other income',
     fees: 'Fees',
     Fees: 'Fees',
+    Transfer: 'Transfer',
+    Investments: 'Investments',
+    Dividends: 'Dividends',
     'Reconciliation Adjustment': 'Adjustment',
     Adjustment: 'Adjustment',
 };
 
 export const categoryColor = (id: string) => CATEGORY_COLORS[id] ?? '#8C9A94';
 export const categoryName = (id: string) =>
-    CATEGORY_LABELS[id] ?? DEFAULT_CATEGORIES.find((c) => c.id === id)?.name ?? (id ? id.charAt(0).toUpperCase() + id.slice(1).replace(/-/g, ' ') : '');
+    CATEGORY_LABELS[id] ?? ALL_CATEGORIES.find((c) => c.id === id)?.name ?? (id ? id.charAt(0).toUpperCase() + id.slice(1).replace(/-/g, ' ') : '');
 
 const EXPORT_KEY = 'finsight-last-export';
 

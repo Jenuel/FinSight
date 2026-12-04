@@ -291,6 +291,24 @@ export const DEFAULT_CATEGORIES: Category[] = [
     { id: 'other-expense', name: 'Other', icon: '📌', type: 'expense' },
 ];
 
+/**
+ * Categories the server (and the local-mode service, which mirrors it) writes
+ * on rows it creates itself: transfers, fees, trade cash legs, dividends and
+ * reconciliation adjustments. They are stored as these exact names, not as
+ * DEFAULT_CATEGORIES ids. They are listed for labels, colours and filtering,
+ * but never offered when the user picks a category for a new entry.
+ */
+export const SYSTEM_CATEGORIES: Category[] = [
+    { id: 'Transfer', name: 'Transfer', icon: '🔁', type: 'expense' },
+    { id: 'Fees', name: 'Fees', icon: '🧾', type: 'expense' },
+    { id: 'Investments', name: 'Investments', icon: '📊', type: 'expense' },
+    { id: 'Dividends', name: 'Dividends', icon: '💵', type: 'income' },
+    { id: 'Reconciliation Adjustment', name: 'Adjustment', icon: '⚖️', type: 'expense' },
+];
+
+/** Every category a transaction can carry: the user's choices plus the server-written ones. */
+export const ALL_CATEGORIES: Category[] = [...DEFAULT_CATEGORIES, ...SYSTEM_CATEGORIES];
+
 export const ACCOUNT_COLORS = [
     '#3b82f6', // blue
     '#10b981', // emerald
