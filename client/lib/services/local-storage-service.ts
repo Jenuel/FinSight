@@ -22,7 +22,7 @@ import {
     TransactionQuery,
 } from '../types';
 import { DataService } from './data-service';
-import { cashflowInBase, classificationFor, isCashflow, valuationModeFor } from '../ledger';
+import { cashflowInBase, classificationFor, isCashflow, isOrphanedTradeLeg, valuationModeFor } from '../ledger';
 import { fromCents, sumMoney, toCents, todayIso } from '../money';
 import { holdingsAsOf, netWorthSeries, positionsAsOf, withDerivedValues } from '../valuation';
 
@@ -414,7 +414,9 @@ export class LocalStorageService implements DataService {
         const state = getStorageDataSync();
         const transaction = state.transactions.find(t => t.id === id);
         if (!transaction) return;
-        if (transaction.transferRole) {
+        // A trade's cash leg normally goes with its trade, but a leg whose trade
+        // is gone has nothing left to delete it through (same rule as the API).
+        if (transaction.transferRole && !isOrphanedTradeLeg(transaction, state.investmentTransactions)) {
             throw new Error('This row is one side of a transfer or trade. Delete the whole transfer instead.');
         }
         state.transactions = state.transactions.filter(t => t.id !== id);

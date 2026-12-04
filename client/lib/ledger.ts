@@ -1,4 +1,4 @@
-import { Account, AccountType, Classification, Transaction, ValuationMode } from './types';
+import { Account, AccountType, Classification, InvestmentTransaction, Transaction, ValuationMode } from './types';
 import { sumMoney } from './money';
 
 // Mirrors backend accounts.models.Account: classification and valuation mode
@@ -44,6 +44,15 @@ export function isLedgerAccount(account: Account): boolean {
  */
 export function isCashflow(txn: Transaction): boolean {
     return !txn.transferRole || txn.transferRole === 'fee';
+}
+
+/**
+ * A trade's cash leg whose investment transaction no longer exists. Older data
+ * can hold these: deleting an investment account used to leave its trades' cash
+ * legs on the funding accounts. Such a row can be deleted on its own.
+ */
+export function isOrphanedTradeLeg(txn: Transaction, trades: InvestmentTransaction[]): boolean {
+    return txn.transferRole === 'trade' && !trades.some((t) => t.cashTransactionId === txn.id);
 }
 
 export function isTransferLeg(txn: Transaction): boolean {

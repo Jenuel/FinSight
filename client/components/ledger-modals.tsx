@@ -5,7 +5,7 @@ import { useFinance } from '@/lib/context';
 import { Account, DEFAULT_CATEGORIES, Transaction, TransactionType } from '@/lib/types';
 import { parseQuickLog } from '@/lib/quick-log-parser';
 import { currencySymbol, formatMoney, todayIso } from '@/lib/money';
-import { isLedgerAccount } from '@/lib/ledger';
+import { isLedgerAccount, isOrphanedTradeLeg } from '@/lib/ledger';
 import { amountInWords, categoryColor, categoryName, dayLabel, slipSerial, TabId } from '@/lib/design';
 import { CloseButton, ModalShell, Sheet } from '@/components/ui/modal';
 import { PathIcon, useAction, useConfirm, useToast } from '@/components/ui/bits';
@@ -866,6 +866,9 @@ function LockedSheet({ txnId, onClose, onDelete, onGoToInvestments }: {
     const txn = state.transactions.find((t) => t.id === txnId);
     if (!txn) return null;
     const isTrade = txn.transferRole === 'trade';
+    // A trade leg whose trade is gone has nothing to delete it through, so it
+    // gets its own delete button (the API allows deleting exactly these rows).
+    const isOrphan = isOrphanedTradeLeg(txn, state.investmentTransactions);
     const legs = txn.transferGroup ? state.transactions.filter((t) => t.transferGroup === txn.transferGroup) : [txn];
 
     return (
@@ -877,9 +880,11 @@ function LockedSheet({ txnId, onClose, onDelete, onGoToInvestments }: {
             footer={
                 <>
                     <button className="btn ghost" onClick={onClose}>Close</button>
-                    {isTrade
-                        ? <button className="btn" onClick={onGoToInvestments}>Go to Investments</button>
-                        : <button className="btn danger" onClick={() => onDelete(txn.id)}>Delete transfer</button>}
+                    {isOrphan
+                        ? <button className="btn danger" onClick={() => onDelete(txn.id)}>Delete entry</button>
+                        : isTrade
+                            ? <button className="btn" onClick={onGoToInvestments}>Go to Investments</button>
+                            : <button className="btn danger" onClick={() => onDelete(txn.id)}>Delete transfer</button>}
                 </>
             }
         >
@@ -897,7 +902,9 @@ function LockedSheet({ txnId, onClose, onDelete, onGoToInvestments }: {
                 })}
             </div>
             <p className="mute">
-                {isTrade
+                {isOrphan
+                    ? "This is the cash side of a trade that no longer exists (its investment account was deleted). Delete it to reverse its effect on the account's balance."
+                    : isTrade
                     ? 'This is the cash side of a trade. It can only be removed by deleting the trade in Investments.'
                     : "A transfer moves money between your accounts, so it isn't income or spending. Its sides can't be changed one at a time; delete it and record it again to fix it."}
             </p>
