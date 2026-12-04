@@ -228,12 +228,15 @@ export function generateMockData(): FinanceState {
 
 const signed = (t: Transaction) => (t.type === 'income' ? t.amount : -t.amount);
 
-/** Opening plus the account's entries dated inside the period (adjustments excluded). */
+/**
+ * Opening plus the account's entries dated inside the period. Adjustments and
+ * back-dated rows are left out, as in the server's compute_expected_balance().
+ */
 function periodBalance(transactions: Transaction[], accountId: string, opening: number, from: string, to: string) {
     return sumMoney([
         opening,
         ...transactions
-            .filter((t) => t.accountId === accountId && !t.isAdjustment && t.date.slice(0, 10) >= from && t.date.slice(0, 10) <= to)
+            .filter((t) => t.accountId === accountId && !t.isAdjustment && !t.isBackdated && t.date.slice(0, 10) >= from && t.date.slice(0, 10) <= to)
             .map(signed),
     ]);
 }

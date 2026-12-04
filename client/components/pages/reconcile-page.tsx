@@ -2,12 +2,14 @@
 
 import { useState } from 'react';
 import { useFinance } from '@/lib/context';
-import { formatMoney, fromCents, sumMoney, toCents, todayIso } from '@/lib/money';
+import { formatMoney, fromCents, parseMoney, sumMoney, toCents, todayIso } from '@/lib/money';
 import { accountKind, dayLabel } from '@/lib/design';
 import { Sheet } from '@/components/ui/modal';
 import { useAction, useToast } from '@/components/ui/bits';
 
 const signed = (type: string, amount: number) => (type === 'income' ? amount : -amount);
+/** A typed statement balance: digits with optional sign, thousands commas and decimals. */
+const STATEMENT_RE = /^[+-]?(\d[\d,]*)?(\.\d*)?$/;
 
 /**
  * The design's Reconcile screen. New in the redesign; it reuses client/'s
@@ -19,13 +21,21 @@ export function ReconcilePage() {
   const { run, busy } = useAction();
   const accounts = state.accounts.filter((a) => ['cash', 'liab'].includes(accountKind(a.type)));
   const today = todayIso();
-  const [acct, setAcct] = useState(accounts[0]?.id ?? '');
+  const [picked, setPicked] = useState('');
   const [from, setFrom] = useState(`${today.slice(0, 8)}01`);
   const [to, setTo] = useState(today);
   const [stmt, setStmt] = useState('');
   const [confirm, setConfirm] = useState<null | 'close' | 'discard'>(null);
 
-  const open = state.reconciliations.find((r) => r.status === 'open');
+  // Each account can have its own open session (REC-08). The page works on
+  // one account at a time: the one picked, else the first with an open
+  // session, else the first account.
+  const openSessions = state.reconciliations.filter((r) => r.status === 'open');
+  const acct = accounts.some((a) => a.id === picked) ? picked : (openSessions[0]?.accountId ?? accounts[0]?.id ?? '');
+  const pick = (id: string) => { setPicked(id); setStmt(''); };
+  const firstFree = accounts.find((a) => !openSessions.some((r) => r.accountId === a.id));
+
+  const open = openSessions.find((r) => r.accountId === acct);
   const openAcct = open ? state.accounts.find((a) => a.id === open.accountId) : undefined;
   const cur = openAcct?.currency ?? 'PHP';
 
@@ -33,7 +43,9 @@ export function ReconcilePage() {
     if (!open) return null;
     const end = open.periodEnd ?? today;
     const per = state.transactions.filter((t) => t.accountId === open.accountId && !t.isAdjustment && t.date.slice(0, 10) >= open.periodStart && t.date.slice(0, 10) <= end);
-    const expected = sumMoney([open.openingBalance, ...per.map((t) => signed(t.type, t.amount))]);
+    // Back-dated rows are cleared on close but left out of the expected
+    // balance, as the server's ReconciliationSession.close() does.
+    const expected = sumMoney([open.openingBalance, ...per.filter((t) => !t.isBackdated).map((t) => signed(t.type, t.amount))]);
     const prev = state.reconciliations
       .filter((r) => r.accountId === open.accountId && r.status === 'closed')
       .sort((a, b) => ((a.periodEnd ?? '') < (b.periodEnd ?? '') ? 1 : -1))[0];
@@ -41,8 +53,8 @@ export function ReconcilePage() {
     return { end, per, expected, prev, pend };
   })();
 
-  const hasStmt = stmt.trim() !== '' && !Number.isNaN(parseFloat(stmt.replace(/,/g, '')));
-  const stmtVal = hasStmt ? parseFloat(stmt.replace(/,/g, '')) : 0;
+  const hasStmt = /\d/.test(stmt) && STATEMENT_RE.test(stmt.trim());
+  const stmtVal = hasStmt ? parseMoney(stmt) : 0;
   const v = view && hasStmt ? fromCents(toCents(stmtVal) - toCents(view.expected)) : 0;
 
   const start = async () => {
@@ -71,16 +83,31 @@ export function ReconcilePage() {
 
   return (
     <div className="col animate-fade-in" style={{ gap: 20 }}>
+      {openSessions.length > 0 && (
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <span className="lbl">Open sessions</span>
+          {openSessions.map((r) => {
+            const a = state.accounts.find((x) => x.id === r.accountId);
+            const on = r.accountId === acct;
+            return (
+              <button key={r.id} className={on ? 'btn sm' : 'btn ghost sm'} aria-pressed={on} onClick={() => pick(r.accountId)}>
+                {a?.name ?? 'Deleted account'}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {!open && (
         <section className="card col" style={{ gap: 14 }}>
           <div className="col" style={{ gap: 2 }}>
             <h2 className="h" style={{ fontSize: 18 }}>Start a reconciliation</h2>
-            <p className="hint">Compare one account with its statement for a period. The opening balance comes from the last closed session.</p>
+            <p className="hint">Compare one account with its statement for a period. The opening balance comes from the last closed session. Each account can have one open session.</p>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10, alignItems: 'end' }}>
             <div className="fld"><label htmlFor="rc-acct">Account</label>
-              <select id="rc-acct" className="in" value={acct} onChange={(e) => setAcct(e.target.value)}>
-                {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              <select id="rc-acct" className="in" value={acct} onChange={(e) => pick(e.target.value)}>
+                {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}{openSessions.some((r) => r.accountId === a.id) ? ' (open session)' : ''}</option>)}
               </select>
             </div>
             <div className="fld"><label htmlFor="rc-from">From</label><input id="rc-from" className="in" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
@@ -98,7 +125,10 @@ export function ReconcilePage() {
               <h2 className="h" style={{ fontSize: 22, marginTop: 8 }}>{openAcct?.name ?? 'Deleted account'}</h2>
               <span className="mono mute">{dayLabel(open.periodStart, true)} – {dayLabel(view.end, true)}</span>
             </div>
-            <button className="btn ghost sm" onClick={() => setConfirm('discard')}>Discard session</button>
+            <div className="row" style={{ gap: 8 }}>
+              {firstFree && <button className="btn ghost sm" onClick={() => pick(firstFree.id)}>Start another</button>}
+              <button className="btn ghost sm" onClick={() => setConfirm('discard')} disabled={busy}>Discard session</button>
+            </div>
           </div>
           <div className="g3">
             <div className="col" style={{ gap: 2, padding: 14, background: 'var(--paper2)', borderRadius: 12 }}>
