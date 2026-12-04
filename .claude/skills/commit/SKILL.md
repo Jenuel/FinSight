@@ -1,11 +1,11 @@
 ---
 name: commit
-description: Commit FinSight working-tree changes as a series of well-sized, logically separated commits with Conventional Commits messages. Use when the user asks to commit, split up, or clean up uncommitted changes (e.g. "commit this", "commit my work", "break this into commits").
+description: Commit FinSight working-tree changes as a series of well-sized, logically separated commits with short Conventional Commits messages. Use when the user asks to commit, split up, or clean up uncommitted changes (e.g. "commit this", "commit my work", "break this into commits").
 ---
 
 # Commit
 
-Turn the current working tree into a clean, reviewable history: each commit is one logical change, builds and passes tests on its own, and has a message that explains *why*.
+Turn the current working tree into a clean, reviewable history: each commit is one logical change, builds and passes tests on its own, and has a short message that a reviewer can scan in `git log --oneline`.
 
 Only commit when the user asked for it. Never push, amend published commits, or skip hooks unless told to.
 
@@ -101,70 +101,60 @@ Checks run against the whole working tree, not just the index, so they prove the
 
 ## 6. Write the message
 
+**Keep it short.** Most commits are a subject line only. The diff says *what* changed; the message exists so someone scanning history knows *which* commit to open.
+
 Format — [Conventional Commits](https://www.conventionalcommits.org/), matching this repo's history:
 
 ```
 <type>[optional scope][!]: <subject>
 
-<body: why this change, what it does at a high level>
+[optional body: 1–3 lines, only when the why isn't obvious]
 
-<trailers>
+[trailers]
 ```
 
-**Type** (pick the one that describes the user-visible effect):
+**Type**: `feat` (new capability), `fix` (bug fix), `refactor` (no behavior change), `perf`, `test`, `docs`, `build` (Dockerfile, deps, build config), `ci` (`.github/workflows/`), `chore` (tooling, `.gitignore`), `style` (formatting only).
 
-| Type | Use for |
-|---|---|
-| `feat` | new capability for users or API clients |
-| `fix` | bug fix |
-| `refactor` | code change with no behavior change |
-| `perf` | performance improvement |
-| `test` | adding or fixing tests only |
-| `docs` | documentation only |
-| `build` | Dockerfile, dependencies, build config |
-| `ci` | `.github/workflows/` |
-| `chore` | tooling, `.gitignore`, housekeeping |
-| `style` | formatting only |
-
-**Scope** is optional. This repo's history mostly omits it; when used, name the area: `feat(transactions):`, `fix(fx):`, `ci(backend):`.
+**Scope** is optional and usually omitted. Use one only when it disambiguates: `fix(fx):`, `ci(backend):`.
 
 **Subject line**
-- Imperative mood: "add", "fix", "remove" — not "added", "adds", "adding".
-- Lowercase after the colon, no trailing period.
-- ≤ 72 characters total (aim for ~50). Say what changes, not which files.
+- Imperative, lowercase after the colon, no trailing period.
+- Aim for ≤ 50 characters; hard limit 72.
+- Say what changes for the user or the code, not which files were touched.
 - Good: `fix: reject transfers between the same account`
 - Bad: `fix: Updated views.py and serializers.py.` / `feat: changes` / `wip`
 
-**Body** — required unless the subject says everything (one-line typo fixes, dependency bumps):
-- Blank line after the subject. Wrap at 72 columns.
-- Explain *why* the change is needed and anything non-obvious: the invariant it protects, the bug's cause, a trade-off made, what was deliberately left out.
-- Don't narrate the diff line by line; the diff already says *what*.
-- Bullets are fine for several related points.
+**Body** — leave it out by default. Add one only when a reviewer would otherwise ask "why?":
+- a non-obvious bug cause, an invariant being protected, or a deliberate trade-off.
+- **At most 3 lines**, wrapped at 72 columns, plain prose.
+- No bullet lists of changes, no file names, no restating the subject, no "this commit…", no mention of tests added or checks run.
+- If it won't fit in 3 lines, the commit likely does two things — split it. Longer context belongs in the PR description, not the commit.
 
-**Breaking changes** — append `!` after the type/scope and add a footer:
+**Breaking changes** — `!` after the type/scope plus a one-line footer:
 ```
 feat(api)!: return amounts as decimal strings
 
-BREAKING CHANGE: `amount` and `balance` are now strings like "12.50"
-instead of floats. Clients must parse them as decimals.
+BREAKING CHANGE: `amount` and `balance` are now decimal strings.
 ```
 
-**Trailers** — at the end, after a blank line: `Refs: #123`, `Closes: #123`, and any attribution trailer the session instructions require (e.g. `Co-Authored-By:`).
+**Trailers** — only `Refs:`/`Closes:` when there's an issue, and any attribution trailer the session instructions require (e.g. `Co-Authored-By:`).
 
 ## 7. Commit
 
-Pass the message through a heredoc so formatting survives (Bash tool):
+Subject-only:
+
+```bash
+git commit -m "refactor: extract fx rate lookup into service"
+```
+
+With a body, use a heredoc so formatting survives:
 
 ```bash
 git commit -F - <<'EOF'
 fix: reject transfers between the same account
 
-Creating a transfer whose source and destination were the same account
-wrote two legs that cancelled out, leaving a no-op pair in the ledger
-and double-counting it in transfer reports. Validate in the service
-layer so both the API and admin paths are covered.
-
-Co-Authored-By: ...
+Same-account transfers wrote two cancelling ledger legs that were
+double-counted in transfer reports.
 EOF
 ```
 
@@ -172,8 +162,7 @@ If a pre-commit hook fails, fix the cause, re-stage, and make a **new** commit a
 
 ## 8. Report
 
-After the last commit, show `git log --oneline <base>..HEAD` and `git status --short`, and tell the user:
-- the commits made, in order,
+After the last commit, show `git log --oneline <base>..HEAD` and `git status --short`, and tell the user briefly:
 - anything left uncommitted and why,
 - which checks ran and their result, and any commit not tested on its own.
 
