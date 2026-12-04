@@ -66,4 +66,4 @@ Quick checks:
 - A request without a token → 401 with an `access-control-allow-origin` header for your origin. If the browser reports a CORS error instead, add the origin to `CORS_ALLOWED_ORIGINS`.
 
 ## Docker Compose (local)
-`docker-compose.yml` runs Postgres (`db`) and the API (`backend`, port 8000, migrates on start). Its web-app service is currently broken; see [known-issues](known-issues.md). Its backend CORS and `CLERK_AUTHORIZED_PARTIES` list only port 3000; add 3001 to use it with `npm run dev`.
+`docker-compose.yml` runs Postgres (`db`), the API (`backend`, port 8000, migrates on start) and the web app (`client`, built from `client/Dockerfile`, published on http://localhost:3001). The client image defaults to the offline demo. Set `NEXT_PUBLIC_DATA_SOURCE=api` and a Clerk publishable key in the shell to point it at the backend, then rebuild: `NEXT_PUBLIC_*` values are baked in at build time. The backend's CORS origins and default `CLERK_AUTHORIZED_PARTIES` allow port 3001, so `npm run dev` against the Compose backend works too.

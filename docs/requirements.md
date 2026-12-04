@@ -15,7 +15,7 @@ Read this when building or changing a feature, to check the expected behaviour. 
 | AUTH-07 | Sign-out clears the local session and ends the Clerk session if one exists, then returns the user to sign-in. |
 | AUTH-08 | A signed-in session survives a page reload. |
 | AUTH-09 | Every API request carries the signed-in user's token. An expired session leads the user back to sign-in instead of failing silently. |
-| AUTH-10 | A user can reset a forgotten password. (Decision 7) |
+| AUTH-10 | A user can reset a forgotten password with a code emailed to them. (Decision 7) |
 
 ## 2. Data source and modes (MODE)
 | ID | Requirement |
@@ -95,7 +95,7 @@ Read this when building or changing a feature, to check the expected behaviour. 
 | LIST-07 | The income, expense and net totals describe the filtered list. (Decision 5) |
 | LIST-08 | When filters match nothing, the list shows a no-matches state with actions to clear the filters or log a transaction. |
 | LIST-09 | Deleting a transaction updates the list and the totals. |
-| LIST-10 | The list stays usable with a large number of transactions, through paging or incremental loading. (Decision 7) |
+| LIST-10 | The list stays usable with a large number of transactions: it loads from the server a page at a time, and its totals still cover every matching row. (Decision 7) |
 | LIST-11 | Each amount is shown in its account's currency. |
 | LIST-12 | The cash side of an investment trade is labelled as a trade and can only be removed from the Investments section. |
 
@@ -212,15 +212,15 @@ Read this when building or changing a feature, to check the expected behaviour. 
 ## 18. Product decisions
 Open:
 
-1. **Categories.** Fixed list (as now, client-side), or user-defined categories stored on the server?
 2. **Tags.** The `Transaction` type has `tags`, but the API doesn't store them. Build them, or remove them from the type?
 4. **Quick-log dates.** A date without a year (`Dec 31` entered in January) is read as the current year. Keep that, or pick the most recent past date?
 5. **List totals.** Should list totals follow the active filters, or stay overall?
 6. **Local-mode sign-in.** Local mode offers only the demo. Should it support a real local account?
-7. **Scope.** Are password reset and true paging of the transaction list in scope for this release?
 8. **Recurring transactions.** Not built. Confirm they stay out of scope.
-9. **Editing trades.** Is delete-and-re-record acceptable, or is an edit flow needed?
 
 Decided:
 
+1. **Categories.** A fixed, client-side list. The server stores a category as plain text and writes its own names on the rows it creates (transfers, fees, trade legs, dividends, adjustments). Users don't define categories.
 3. **Currency.** Multi-currency: a currency per account and per security, FX rates typed in by hand, totals in PHP.
+7. **Scope.** Password reset and server-side paging of the transaction list are in scope for this release (AUTH-10, LIST-10). Automatic prices and FX rates (INV-11, FX-06) and data import stay out.
+9. **Editing trades.** Delete and record again. There is no edit flow (INV-09).

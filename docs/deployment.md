@@ -56,11 +56,11 @@ For a self-hosted server with Docker Compose v2, hosted Postgres, a Clerk app an
    docker compose --env-file .env.production -f docker-compose.prod.yml build --pull
    docker compose --env-file .env.production -f docker-compose.prod.yml up -d
    ```
-3. Services: `migrate` (runs once and must exit 0), then `backend` (gunicorn, `127.0.0.1:8000`), then the web app (`127.0.0.1:3000`, starts after the API is healthy).
+3. Services: `migrate` (runs once and must exit 0), then `backend` (gunicorn, `127.0.0.1:8000`), then `client` (the web app, `127.0.0.1:3000`, starts after the API is healthy).
 4. Proxy: route the web domain to 3000 and the API domain to 8000 (keep the `/api/` path), preserve `Host`, set `X-Forwarded-Proto` to the original scheme, redirect HTTP to HTTPS.
 5. Releases: back up the database, build the new images, then `down` and `up -d` in a maintenance window so migrations finish before the new app starts.
 
-The web-app image can't be built yet; see [known-issues](known-issues.md). Until then, deploy the web app on Vercel. When `client/` gets a Dockerfile, give it a `.dockerignore` that keeps `.env*`, `.clerk/`, `node_modules/` and `.next/` out of the build context.
+The web-app image is `client/Dockerfile`, which runs Next's standalone server (`output: "standalone"`) as the unprivileged `node` user on port 3000. `client/.dockerignore` keeps `.env*`, `.clerk/`, `node_modules/` and `.next/` out of the build context. `NEXT_PUBLIC_*` values are build args. `CLERK_SECRET_KEY` is runtime env only; never pass it as a build arg, because build args are kept in the image history.
 
 ## Before a release
 Container config doesn't prove the app works. Against a staging database, verify sign-in, accounts, transactions, transfers, investments, reconciliation and analytics.

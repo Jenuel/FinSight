@@ -10,7 +10,7 @@ Read this for orientation. For rules inside each side, see [backend](backend.md)
 4. `ApiService` (`client/lib/services/api-service.ts`) gets a Clerk token, sends `Authorization: Bearer <JWT>` to `${NEXT_PUBLIC_API_URL}/...`, and maps the JSON to camelCase types (`client/lib/types.ts`).
 5. Django (`backend/config/urls.py`) routes `/api/...` to a DRF viewset. `ClerkJWTAuthentication` (`backend/accounts/authentication.py`) verifies the token and maps it to a Django `User`.
 6. The viewset scopes every query to `request.user`. Writes go through serializers and service functions that keep the ledger consistent.
-7. After any mutation the client reloads the whole state, so balances and converted values always come from the server.
+7. After any mutation the client reloads the lists that change can affect, so balances and converted values always come from the server.
 
 In **local mode** (and the guest demo) step 3 picks `LocalStorageService` instead: no network, data in `localStorage`, same `DataService` interface. See [client](client.md#data-source-mock-or-api).
 

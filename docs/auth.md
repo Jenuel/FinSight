@@ -6,7 +6,7 @@ Read this before touching sign-in screens, `client/lib/auth.tsx`, `client/proxy.
 ## Modes
 | Mode | When | Sign-in | Data |
 |---|---|---|---|
-| API | `NEXT_PUBLIC_DATA_SOURCE=api` | Clerk email + password; sign-up confirms a 6-digit emailed code | Django API |
+| API | `NEXT_PUBLIC_DATA_SOURCE=api` | Clerk email + password; sign-up confirms a 6-digit emailed code; "Forgot password?" resets it with an emailed code | Django API |
 | Local | `NEXT_PUBLIC_DATA_SOURCE` unset or `local` | one-click demo, no credentials | `localStorage` |
 | Guest | "Try the demo" in an API build | no Clerk; `demo@finsight.com` | `localStorage`, never the API |
 
@@ -17,6 +17,7 @@ Login gating lives in `client/app/page.tsx`: Clerk's signed-in state in API mode
 - `client/app/layout.tsx` mounts `<ClerkProvider>` only in API mode. `client/proxy.ts` (Next 16's middleware file) runs `clerkMiddleware()` only in API mode with a publishable key; without the secret key it would throw on every request.
 - `getToken(options?: { skipCache?: boolean })` (`TokenGetter` in `client/lib/services/data-service.ts`) returns Clerk's cached session token; `skipCache: true` forces a fresh one.
 - Sign-in and sign-up screens: `client/components/pages/auth-page.tsx`.
+- Password reset (AUTH-10), `ResetPassword` in the same file, uses Clerk's email-code flow: `signIn.create({ identifier })`, then `signIn.resetPasswordEmailCode.sendCode()`, then `verifyCode({ code })` (the status becomes `needs_new_password`), then `submitPassword({ password, signOutOfOtherSessions: true })` and `finalize()`. A rejected password can be retried without a new code. If Clerk wants another step after the reset (a second factor), the page returns to sign-in with a note. Requires the email-code reset to be enabled in the Clerk dashboard. Not yet exercised against a real Clerk instance.
 
 ### 401 handling
 `ApiService.request()` retries a 401 once with a fresh token. Clerk tokens are short-lived and cached, so the first 401 is usually an expiry in flight; the backend rejects a bad token before running the view, so repeating a POST is safe. A second 401 (or no token at all) throws `ApiError('auth')`. On the first load that shows "Please sign in again" with a button that signs out (`client/app/page.tsx`, `MainContent`). See [client](client.md#loading-and-error-states).

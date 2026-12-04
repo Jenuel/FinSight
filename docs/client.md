@@ -39,8 +39,10 @@ Both services implement the same `DataService` interface. `lib/valuation.ts` mir
 The endpoint list is in [backend](backend.md#endpoints).
 
 ## State (`lib/context.tsx`)
-- `FinanceProvider` loads `fetchState()` once (accounts, transactions, FX rates, valuations, securities, prices, trades, reconciliations; categories are the client-side `DEFAULT_CATEGORIES`).
-- Every mutation runs through `mutate()`: call the service, then reload the whole state. Balances and converted values are never computed optimistically.
+- `FinanceProvider` loads `fetchState()` once (accounts, transactions, FX rates, valuations, securities, prices, trades, reconciliations). Categories are client-side: `DEFAULT_CATEGORIES` are the ones a user can pick, and `SYSTEM_CATEGORIES` are the names the server writes (`Transfer`, `Fees`, `Investments`, `Dividends`, `Reconciliation Adjustment`). `ALL_CATEGORIES` combines the two for labels, colours and filters.
+- Every mutation runs through `mutate(label, affects, action)`: call the service, then reload only the lists in `affects` (`fetchState(parts)`) and merge them into `state`. `affects` must include every list whose derived values can change. A new FX rate, for example, changes account values and every row's `amountBase`, so it lists `fxRates`, `accounts` and `transactions`. Balances and converted values are never computed optimistically.
+- `dataVersion` goes up after every load and every saved change. Views that fetch their own data depend on it: the dashboard's extras, and the transactions page.
+- The transactions page loads pages with `listTransactions({ search, kind, accountId, category, limit, offset })`. That is `GET /api/transactions/?limit=` in API mode, and the same filters and totals over `localStorage` in local mode. Totals cover every matching row, not only the loaded ones (LIST-07).
 - Net worth series and holdings are fetched on demand by screens (`getNetWorthSeries`, `getHoldings`, stable identities) and re-fetched when `state` changes.
 
 ## Loading and error states
@@ -50,7 +52,8 @@ The endpoint list is in [backend](backend.md#endpoints).
 | first load failed | `error` + `errorKind` | error card; "Sign in again" for `auth`, otherwise "Try again" → `reload()` |
 | save failed | the mutation rejects | the form's inline error via `useAction` |
 | save worked, reload failed | `refreshError` | warning banner with "Reload"; the save is **not** reported as failed, to avoid duplicates |
-| screen-level fetch failed | net worth / investments `loadError` | inline `ErrorNote`; figures show "—", not zero |
+| screen-level fetch failed | net worth / investments / transactions `loadError` | inline `ErrorNote`; figures show "—", not zero |
+| dashboard extra failed | `nwError` / `holdingsError` in `dashboard-page.tsx` | a "Needs a look" row with the message and a Retry button |
 
 ## Money (`lib/money.ts`, `lib/ledger.ts`)
 - Totals add integer centavos: `sumMoney`, `subMoney`. Never `parseFloat` and `reduce` money.
@@ -61,5 +64,7 @@ The endpoint list is in [backend](backend.md#endpoints).
 
 ## Other modules
 - `lib/quick-log-parser.tsx`: `parseQuickLog()` turns `50 food for lunch on Jun 1` or `+4500 salary from checking` into a transaction draft.
-- `lib/design.ts`: category colours and labels, nav items, icons, date labels, `guessType()` (account type from name keywords), last-export reminder.
+- `lib/design.ts`: category colours and labels, nav items, icons, date labels, `guessType()` (account type from name keywords, then from a known institution), last-export reminder.
+- `lib/institutions.ts`: the preset banks, e-wallets and brokers offered when opening an account (ACC-02), with `matchInstitution()` and `searchInstitutions()` for name matching (ACC-03).
+- `lib/ledger.ts` `isOrphanedTradeLeg()`: a trade cash leg with no trade behind it. The locked-entry sheet offers to delete it, as the API allows.
 - `components/pages/data-page.tsx`: JSON export and a ZIP of CSVs, theme toggle.
