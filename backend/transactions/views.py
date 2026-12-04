@@ -1,7 +1,12 @@
 import uuid
+from collections import OrderedDict
+from decimal import Decimal
 
+from django.db.models import CharField, Q
+from django.db.models.functions import Cast
 from rest_framework import viewsets, status, serializers
 from rest_framework.exceptions import ValidationError, NotFound
+from rest_framework.pagination import LimitOffsetPagination
 from rest_framework.response import Response
 from accounts.models import Account
 from accounts.query_params import date_param, uuid_param
@@ -9,11 +14,36 @@ from .models import Transaction
 from .serializers import TransactionSerializer, rate_book_from_context
 from .services import create_transfer, delete_transfer, TransferError
 
+class TransactionPagination(LimitOffsetPagination):
+    """
+    Opt-in paging: only a request that sends `?limit=` gets a page.
+
+    Without `limit` the endpoint still returns the plain array of every row,
+    because the client's dashboard, analytics, reconciliation and export
+    compute over the whole history, and existing callers expect a plain list.
+    The transactions page sends `limit` and `offset` to load one page at a time.
+    """
+    default_limit = None
+    max_limit = 200
+
+    def get_paginated_response(self, data, totals=None):
+        body = OrderedDict([
+            ('count', self.count),
+            ('next', self.get_next_link()),
+            ('previous', self.get_previous_link()),
+            ('results', data),
+        ])
+        if totals is not None:
+            body['totals'] = totals
+        return Response(body)
+
+
 class TransactionViewSet(viewsets.ModelViewSet):
     """
     ViewSet for viewing and editing Transactions.
     """
     serializer_class = TransactionSerializer
+    pagination_class = TransactionPagination
 
     def get_queryset(self):
         # select_related('account') because TransactionSerializer embeds
@@ -67,7 +97,69 @@ class TransactionViewSet(viewsets.ModelViewSet):
         if transfer_group:
             queryset = queryset.filter(transfer_group=transfer_group)
 
-        return queryset
+        # Income and spending only: no transfer legs, no trade legs, no
+        # reconciliation adjustments. A transfer fee is real spending, so it stays.
+        cashflow = self.request.query_params.get('cashflow')
+        if cashflow is not None and cashflow.lower() in ('true', '1', 't'):
+            queryset = queryset.exclude(transfer_role__in=Transaction.NON_CASHFLOW_ROLES).exclude(is_adjustment=True)
+
+        search = (self.request.query_params.get('search') or '').strip()
+        if search:
+            # The amount is matched as text so "1,250" and "1250" both find
+            # 1250.00, the way the client's own search box always worked.
+            queryset = queryset.annotate(amount_text=Cast('amount', CharField())).filter(
+                Q(description__icontains=search)
+                | Q(category__icontains=search)
+                | Q(amount_text__icontains=search.replace(',', ''))
+            )
+
+        # `-id` breaks ties so rows sharing a date and creation time keep one
+        # order between pages; otherwise a row could show on two pages or none.
+        return queryset.order_by('-transaction_date', '-created_at', '-id')
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        if page is None:
+            serializer = self.get_serializer(queryset, many=True)
+            return Response(serializer.data)
+        serializer = self.get_serializer(page, many=True)
+        return self.paginator.get_paginated_response(serializer.data, self._totals(queryset))
+
+    def _totals(self, queryset):
+        """
+        Income and spending across every row that matches the filters, not only
+        this page, in the base currency (requirement LIST-07). Transfer and trade
+        legs and adjustments are left out, as on the transactions page.
+
+        A row whose currency has no FX rate on or before its date can't be
+        converted. It is counted in `missing_rates` instead of being treated as
+        0, so the client can say the totals are incomplete.
+        """
+        book = rate_book_from_context(self.get_serializer_context())
+        income = Decimal('0')
+        expense = Decimal('0')
+        missing = 0
+        rows = (
+            queryset.exclude(transfer_role__in=Transaction.NON_CASHFLOW_ROLES)
+            .exclude(is_adjustment=True)
+            .values_list('transaction_type', 'amount', 'account__currency', 'transaction_date')
+        )
+        for kind, amount, currency, on_date in rows:
+            value = book.try_convert(amount, currency, on_date) if book else None
+            if value is None:
+                missing += 1
+            elif kind == 'income':
+                income += value
+            else:
+                expense += value
+        cent = Decimal('0.01')
+        return {
+            'income': str(income.quantize(cent)),
+            'expense': str(expense.quantize(cent)),
+            'net': str((income - expense).quantize(cent)),
+            'missing_rates': missing,
+        }
 
     def perform_destroy(self, instance):
         if instance.transfer_role and not instance.is_orphaned_trade_leg:
