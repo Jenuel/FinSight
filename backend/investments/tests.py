@@ -183,3 +183,12 @@ class InvestmentKnownIssueTests(APITestCase):
         self.assertEqual(r.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('detail', r.data)
         self.assertEqual(self.balance(), D('4900'))
+
+    def test_quantities_never_print_in_exponent_form(self):
+        self.trade(kind='buy', quantity='10', price='100')
+        r = self.trade(kind='sell', quantity='20', price='100', date='2026-03-01')
+        self.assertEqual(r.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(r.data['detail'], 'You held 10 VT on 2026-03-01; cannot sell 20.')
+
+        r = self.client.get(reverse('holdings'), {'date': '2026-04-01'})
+        self.assertEqual(r.data['holdings'][0]['quantity'], '10')

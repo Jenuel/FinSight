@@ -20,6 +20,17 @@ class InvestmentError(ValueError):
     pass
 
 
+def plain_decimal(value):
+    """
+    A quantity as plain digits without trailing zeros: 10.00000000 -> '10'.
+
+    `Decimal.normalize()` alone switches to exponent form when it strips
+    zeros left of the point (str(Decimal('10').normalize()) is '1E+1'), which
+    is not something to show a person or send to a client.
+    """
+    return format(Decimal(value).normalize(), 'f')
+
+
 def trade_amount(kind, quantity, price, fees, amount=None):
     """Total in the security's currency: cost incl. fees, proceeds net of fees, or the dividend."""
     if kind == 'buy':
@@ -107,7 +118,8 @@ def record_investment_transaction(
             held = quantity_held(account, security, on_date)
             if quantity > held:
                 raise InvestmentError(
-                    f'You held {held.normalize()} {security.symbol} on {on_date}; cannot sell {quantity.normalize()}.'
+                    f'You held {plain_decimal(held)} {security.symbol} on {on_date}; '
+                    f'cannot sell {plain_decimal(quantity)}.'
                 )
 
         cash_leg = None

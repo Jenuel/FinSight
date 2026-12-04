@@ -15,6 +15,7 @@ from .serializers import SecuritySerializer, PriceSerializer, InvestmentTransact
 from .services import (
     InvestmentError,
     PriceBook,
+    plain_decimal,
     positions_as_of,
     record_investment_transaction,
     delete_investment_transaction,
@@ -152,7 +153,7 @@ def holdings(request):
             'name': security.name,
             'asset_type': security.asset_type,
             'currency': security.currency,
-            'quantity': str(pos.quantity.normalize()) if pos.quantity else '0',
+            'quantity': plain_decimal(pos.quantity),
             'cost': str(quantize_money(pos.cost)),
             'average_cost': None if not pos.quantity else str((pos.cost / pos.quantity).quantize(UNIT_PRICE)),
             'price': None if price is None else str(price),
