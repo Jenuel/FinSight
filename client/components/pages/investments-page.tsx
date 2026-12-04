@@ -283,7 +283,7 @@ export function InvestmentsPage() {
                                     <span className="mono mute" style={{ fontSize: 12.5 }}>{dayLabel(t.date, true)}{t.fees ? ` · fee ${formatMoney(t.fees, cur)}` : ''}</span>
                                 </div>
                                 <span className="mono" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{formatMoney(t.amount, cur)}</span>
-                                <button className="btn link sm instant" onClick={() => deleteTrade(t)}>Delete</button>
+                                <button className="btn link sm instant" disabled={busy} onClick={() => deleteTrade(t)}>Delete</button>
                             </div>
                         );
                     })}
@@ -306,6 +306,7 @@ export function InvestmentsPage() {
                                 {!hasTrades && (
                                     <button
                                         className="btn link sm instant"
+                                        disabled={busy}
                                         onClick={() => confirm({ title: `Delete ${s.symbol}?`, body: 'It has no trades, so nothing else changes.', ok: 'Delete', onYes: () => remove(() => deleteSecurity(s.id), `${s.symbol} deleted`) })}
                                     >
                                         Delete
@@ -339,6 +340,7 @@ export function InvestmentsPage() {
                                     <span className="mono">{amt}</span>
                                     <button
                                         className="btn link sm instant"
+                                        disabled={busy}
                                         onClick={() => confirm({ title: 'Delete this price?', body: `${s?.symbol ?? '?'} ${amt} on ${dayLabel(p.date, true)}.`, ok: 'Delete', onYes: () => remove(() => deletePrice(p.id), 'Price deleted') })}
                                     >
                                         Delete

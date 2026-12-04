@@ -218,12 +218,14 @@ export function LedgerModalsProvider({ children, onGoTo }: { children: React.Rea
     const ledgerAccounts = useMemo(() => state.accounts.filter(isLedgerAccount), [state.accounts]);
     const [open, setOpen] = useState<Open>(null);
     const confirm = useConfirm();
-    const { run } = useAction();
+    const { run, busy } = useAction();
     const say = useToast();
 
     const firstAccount = ledgerAccounts[0]?.id ?? '';
 
     const askDelete = useCallback((txnId: string) => {
+        // A delete is already on its way (STATE-06): asking again would send it twice.
+        if (busy) return;
         const txn = state.transactions.find((t) => t.id === txnId);
         if (!txn) return;
         if (txn.transferGroup && txn.transferRole && txn.transferRole !== 'trade') {
@@ -244,7 +246,7 @@ export function LedgerModalsProvider({ children, onGoTo }: { children: React.Rea
             ok: 'Delete',
             onYes: async () => { if (await run(() => deleteTransaction(txn.id), say, 'Transaction deleted')) setOpen(null); },
         });
-    }, [state.transactions, state.accounts, confirm, run, say, deleteTransaction, deleteTransfer]);
+    }, [busy, state.transactions, state.accounts, confirm, run, say, deleteTransaction, deleteTransfer]);
 
     const api = useMemo<LedgerModals>(() => ({
         openQuickLog: (opts) => setOpen({ kind: 'quick', viaHotkey: Boolean(opts?.viaHotkey) }),

@@ -259,6 +259,7 @@ export function NetWorthPage() {
                                         <span className="mono" style={{ fontWeight: 600 }}>{amt}</span>
                                         <button
                                             className="btn link sm instant"
+                                            disabled={busy}
                                             onClick={() => confirm({ title: 'Delete this value?', body: `${amt} on ${dayLabel(v.date, true)} will be removed.`, ok: 'Delete', onYes: () => run(() => deleteValuation(v.id), setValError, 'Value deleted') })}
                                         >
                                             Delete
@@ -308,6 +309,7 @@ export function NetWorthPage() {
                                         <td className="r">
                                             <button
                                                 className="btn link sm instant"
+                                                disabled={busy}
                                                 onClick={() => confirm({ title: 'Delete this rate?', body: `${r.currency} at ₱${r.rate.toFixed(4)} on ${dayLabel(r.date, true)}. Amounts that rely on it may be left out of totals.`, ok: 'Delete', onYes: () => run(() => deleteFxRate(r.id), setFxError, 'Rate deleted') })}
                                             >
                                                 Delete
