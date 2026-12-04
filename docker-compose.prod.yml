@@ -47,10 +47,10 @@ services:
       start_period: 30s
     restart: unless-stopped
 
-  frontend:
-    image: finsight-frontend:${IMAGE_TAG:-latest}
+  client:
+    image: finsight-client:${IMAGE_TAG:-latest}
     build:
-      context: ./frontend
+      context: ./client
       args:
         NEXT_PUBLIC_DATA_SOURCE: api
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Set NEXT_PUBLIC_API_URL including /api}
