@@ -5,6 +5,10 @@ from django.utils import timezone
 from accounts.models import Account
 
 
+class AlreadyClosedError(Exception):
+    pass
+
+
 class ReconciliationSession(models.Model):
     STATUS_CHOICES = [
         ('open', 'Open'),
@@ -64,10 +68,27 @@ class ReconciliationSession(models.Model):
         return self.opening_balance + total_income - total_expense
 
     def close(self, actual_balance: Decimal):
+        """
+        Book the statement balance: compute the expected balance and variance,
+        post an adjustment when they differ, and clear the period's rows.
+
+        Raises AlreadyClosedError if another request closed the session first.
+        """
         from transactions.models import Transaction
 
         with transaction.atomic():
-            self.period_end = timezone.localdate()
+            # Lock and re-read the row: two close requests racing past the
+            # view's status check (a double-click) would otherwise both book an
+            # adjustment.
+            locked = ReconciliationSession.objects.select_for_update().get(pk=self.pk)
+            if locked.status == 'closed':
+                raise AlreadyClosedError('This reconciliation session is already closed.')
+            # The period is the one the user chose, which is what the
+            # reconcile page previews the variance against; only a session
+            # opened without an end date runs to today. Moving a chosen end
+            # date to today would count rows the user never compared with the
+            # statement.
+            self.period_end = locked.period_end or timezone.localdate()
             self.actual_balance = actual_balance
             self.expected_balance = self.compute_expected_balance()
             self.variance = actual_balance - self.expected_balance

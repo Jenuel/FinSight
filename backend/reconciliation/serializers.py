@@ -1,7 +1,5 @@
 from rest_framework import serializers
-from decimal import Decimal
 from .models import ReconciliationSession
-from accounts.models import Account
 from transactions.serializers import AccountMinimalSerializer
 
 class ReconciliationSessionSerializer(serializers.ModelSerializer):
@@ -33,14 +31,24 @@ class ReconciliationSessionSerializer(serializers.ModelSerializer):
         ]
 
     def validate_account(self, value):
-        request = self.context.get('request')
-        if request and request.user and request.user.is_authenticated:
-            if value.user != request.user:
-                raise serializers.ValidationError("You do not have permission to access this account.")
-        else:
-            if value.user is not None:
-                raise serializers.ValidationError("This account requires authentication.")
+        # IsAuthenticated is global, so there is always a user here.
+        if value.user != self.context['request'].user:
+            raise serializers.ValidationError("You do not have permission to access this account.")
+        # A close may post an adjustment transaction, and transactions post
+        # only to ledger accounts; a property or investment account has no
+        # statement balance to reconcile anyway.
+        if value.valuation_mode != 'ledger':
+            raise serializers.ValidationError(
+                f'{value.name} is valued {value.valuation_mode}, not by transactions, so it has nothing to reconcile.'
+            )
         return value
+
+    def validate(self, attrs):
+        start = attrs.get('period_start', getattr(self.instance, 'period_start', None))
+        end = attrs.get('period_end', getattr(self.instance, 'period_end', None))
+        if start and end and end < start:
+            raise serializers.ValidationError({'period_end': 'The period has to end after it starts.'})
+        return attrs
 
 
 class ReconciliationCloseSerializer(serializers.Serializer):
