@@ -43,6 +43,7 @@ There is no client test suite. CI runs the backend tests against Postgres, plus 
 |---|---|
 | [architecture](docs/architecture.md) | you need the big picture: how a request flows and which directory owns what |
 | [backend](docs/backend.md) | you change models, serializers or views; or need the ledger, transfer, FX, valuation or reconciliation rules; or the endpoint list |
+| [api](docs/api/README.md) | you call or change an endpoint and need its exact fields, examples, errors, env vars, or the API's security and operations notes |
 | [client](docs/client.md) | you change the client data layer, state, API mapping, error handling or money formatting |
 | [auth](docs/auth.md) | you touch sign-in, Clerk, JWT verification, local/guest modes or 401 handling |
 | [local-dev](docs/local-dev.md) | you set up or run the app locally, or hit env, port, CORS or Windows build problems |
