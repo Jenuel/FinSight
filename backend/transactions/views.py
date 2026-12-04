@@ -70,11 +70,13 @@ class TransactionViewSet(viewsets.ModelViewSet):
         return queryset
 
     def perform_destroy(self, instance):
-        if instance.transfer_role:
-            raise ValidationError(
-                'This row is one side of a transfer or investment trade. Delete it through '
+        if instance.transfer_role and not instance.is_orphaned_trade_leg:
+            # A dict, not a bare string: DRF renders a bare string as a list
+            # (`["..."]`), and every other error in the API is `{"detail": ...}`.
+            raise ValidationError({
+                'detail': 'This row is one side of a transfer or investment trade. Delete it through '
                 '/api/transfers/ or /api/investment-transactions/ so every side goes together.'
-            )
+            })
         instance.delete()
 
 

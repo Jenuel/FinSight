@@ -130,3 +130,56 @@ class InvestmentTests(APITestCase):
         self.assertEqual([s['symbol'] for s in self.client.get(reverse('security-list')).data], ['VT', 'VWRL'])
         self.trade(kind='buy', quantity='1', price='1')
         self.assertEqual(self.client.delete(reverse('security-detail', kwargs={'pk': self.vt.id})).status_code, 400)
+
+
+class InvestmentKnownIssueTests(APITestCase):
+    """Regressions for issues once listed in docs/known-issues.md."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='u', password='p')
+        self.broker = Account.objects.create(user=self.user, name='Broker', account_type='investment',
+                                             currency='USD', opened_on=date(2026, 1, 1))
+        self.cash = Account.objects.create(user=self.user, name='USD Cash', account_type='savings', currency='USD',
+                                           balance=D('5000'), opening_balance=D('5000'), opened_on=date(2026, 1, 1))
+        self.vt = Security.objects.create(user=self.user, symbol='VT', currency='USD')
+        self.client.force_authenticate(user=self.user)
+
+    def trade(self, **data):
+        data.setdefault('account', self.broker.id)
+        data.setdefault('security', self.vt.id)
+        data.setdefault('date', '2026-02-01')
+        return self.client.post(reverse('investment-transaction-list'), data, format='json')
+
+    def balance(self):
+        self.cash.refresh_from_db()
+        return self.cash.balance
+
+    def test_deleting_an_investment_account_reverses_its_trades_cash_legs(self):
+        self.trade(kind='buy', quantity='10', price='100', cash_account=self.cash.id)
+        self.trade(kind='sell', quantity='4', price='110', date='2026-03-01', cash_account=self.cash.id)
+        self.trade(kind='dividend', amount='12.50', date='2026-03-15', cash_account=self.cash.id)
+        self.assertEqual(self.balance(), D('5000') - D('1000') + D('440') + D('12.50'))
+
+        r = self.client.delete(reverse('account-detail', kwargs={'pk': self.broker.id}))
+        self.assertEqual(r.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(InvestmentTransaction.objects.exists())
+        self.assertFalse(Transaction.objects.filter(account=self.cash).exists())
+        self.assertEqual(self.balance(), D('5000'))
+
+    def test_a_stranded_trade_leg_can_be_deleted_on_its_own(self):
+        # A leg whose trade was removed without its delete() (the old cascade).
+        r = self.trade(kind='buy', quantity='1', price='100', cash_account=self.cash.id)
+        leg_id = r.data['cash_transaction']
+        InvestmentTransaction.objects.filter(pk=r.data['id']).delete()
+        self.assertEqual(self.balance(), D('4900'))
+
+        r = self.client.delete(reverse('transaction-detail', kwargs={'pk': leg_id}))
+        self.assertEqual(r.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(self.balance(), D('5000'))
+
+    def test_a_live_trade_leg_still_cannot_be_deleted_on_its_own(self):
+        r = self.trade(kind='buy', quantity='1', price='100', cash_account=self.cash.id)
+        r = self.client.delete(reverse('transaction-detail', kwargs={'pk': r.data['cash_transaction']}))
+        self.assertEqual(r.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('detail', r.data)
+        self.assertEqual(self.balance(), D('4900'))

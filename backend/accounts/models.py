@@ -1,6 +1,6 @@
 import uuid
 from decimal import Decimal
-from django.db import models
+from django.db import models, transaction
 from django.contrib.auth.models import User
 from django.core.validators import RegexValidator
 from django.utils import timezone
@@ -99,6 +99,19 @@ class Account(models.Model):
     def valuation_mode(self):
         """'ledger' (balance from transactions), 'manual' (ValuationEntry) or 'market' (holdings)."""
         return self.valuation_mode_for(self.account_type)
+
+    def delete(self, *args, **kwargs):
+        # The cascade from Account removes rows through Django's Collector,
+        # which never calls a model's own delete(). For an investment account's
+        # trades that matters: InvestmentTransaction.delete() is what removes a
+        # trade's cash leg from the funding account and reverses its balance
+        # effect. Left to the cascade, those legs stayed on the funding accounts,
+        # still moving their balances, with no trade left to delete them by. So
+        # delete the trades one at a time first, as DELETE on each trade would.
+        with transaction.atomic():
+            for trade in self.investment_transactions.select_related('cash_transaction'):
+                trade.delete()
+            return super().delete(*args, **kwargs)
 
     def has_activity(self):
         return (

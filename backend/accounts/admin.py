@@ -11,6 +11,13 @@ class AccountAdmin(admin.ModelAdmin):
     # ledger. Use `manage.py verify_balances --fix` to repair a drifted balance.
     readonly_fields = ('balance', 'created_at', 'updated_at')
 
+    def delete_queryset(self, request, queryset):
+        # "Delete selected" would call QuerySet.delete(), skipping
+        # Account.delete(), which removes an investment account's trades
+        # together with their cash legs on the funding accounts.
+        for obj in queryset:
+            obj.delete()
+
 
 @admin.register(ValuationEntry)
 class ValuationEntryAdmin(admin.ModelAdmin):

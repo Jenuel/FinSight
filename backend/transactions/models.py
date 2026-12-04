@@ -140,6 +140,20 @@ class Transaction(models.Model):
         return self.transfer_role not in self.NON_CASHFLOW_ROLES
 
     @property
+    def is_orphaned_trade_leg(self):
+        """
+        True for a trade's cash leg whose investment transaction no longer
+        exists. Normally a trade and its leg are deleted together, but legs
+        could be stranded before Account.delete() learned to delete trades one
+        at a time, and such a row has no trade left to delete it through.
+        """
+        if self.transfer_role != 'trade':
+            return False
+        # Reverse one-to-one: raises RelatedObjectDoesNotExist (an
+        # AttributeError) when no trade points at this row.
+        return getattr(self, 'investment_transaction', None) is None
+
+    @property
     def signed_amount(self):
         amount = Decimal(str(self.amount))
         return amount if self.transaction_type == 'income' else -amount

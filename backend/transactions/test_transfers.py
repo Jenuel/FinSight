@@ -100,7 +100,10 @@ class TransferTests(APITestCase):
         leg = Transaction.objects.get(transfer_role='out')
         url = reverse('transaction-detail', kwargs={'pk': leg.id})
         self.assertEqual(self.client.patch(url, {'amount': '50.00'}, format='json').status_code, 400)
-        self.assertEqual(self.client.delete(url).status_code, 400)
+        r = self.client.delete(url)
+        self.assertEqual(r.status_code, 400)
+        # The same {"detail": "..."} body as every other business error, not a bare list.
+        self.assertIsInstance(r.data['detail'], str)
         self.assertEqual(Transaction.objects.count(), 2)
         self.bank.refresh_from_db()
         self.assertEqual(self.bank.balance, D('9900.00'))
