@@ -18,9 +18,11 @@ import {
     EMPTY_STATE,
     ReconciliationSession,
     ReconciliationInput,
+    TransactionPage,
+    TransactionQuery,
 } from '../types';
 import { DataService } from './data-service';
-import { classificationFor, valuationModeFor } from '../ledger';
+import { cashflowInBase, classificationFor, isCashflow, valuationModeFor } from '../ledger';
 import { fromCents, sumMoney, toCents, todayIso } from '../money';
 import { holdingsAsOf, netWorthSeries, positionsAsOf, withDerivedValues } from '../valuation';
 
@@ -268,6 +270,35 @@ export class LocalStorageService implements DataService {
         }
 
         return withDerivedValues(existing);
+    }
+
+    /**
+     * Same filters, order and totals as GET /api/transactions/?limit=, so the
+     * transactions page behaves the same in both modes.
+     */
+    async listTransactions(query: TransactionQuery): Promise<TransactionPage> {
+        const { transactions } = withDerivedValues(getStorageDataSync());
+        const q = query.search?.trim().toLowerCase() ?? '';
+        const qAmount = q.replace(/,/g, '');
+        const matching = transactions
+            .filter((t) => {
+                if (query.kind && query.kind !== 'all' && (t.type !== query.kind || !isCashflow(t) || t.isAdjustment)) return false;
+                if (query.accountId && t.accountId !== query.accountId) return false;
+                if (query.category && t.category.toLowerCase() !== query.category.toLowerCase()) return false;
+                if (q) {
+                    return t.description.toLowerCase().includes(q) || t.category.toLowerCase().includes(q) || String(t.amount).includes(qAmount);
+                }
+                return true;
+            })
+            .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+        const { rows, missing } = cashflowInBase(matching.filter((t) => !t.isAdjustment));
+        const income = sumMoney(rows.filter((t) => t.type === 'income').map((t) => t.amount));
+        const expense = sumMoney(rows.filter((t) => t.type === 'expense').map((t) => t.amount));
+        return {
+            results: matching.slice(query.offset, query.offset + query.limit),
+            count: matching.length,
+            totals: { income, expense, net: sumMoney([income, -expense]), missingRates: missing },
+        };
     }
 
     async createAccount(input: AccountInput): Promise<Account> {

@@ -15,10 +15,20 @@ import {
     Holding,
     ReconciliationSession,
     ReconciliationInput,
+    StateKey,
+    TransactionPage,
+    TransactionQuery,
 } from '../types';
 
 export interface DataService {
-    fetchState(): Promise<FinanceState>;
+    /**
+     * Load the lists named in `parts` (every list when omitted). A service may
+     * return more than was asked for; callers merge the result into their state.
+     */
+    fetchState(parts?: StateKey[]): Promise<Partial<FinanceState>>;
+
+    /** One page of the transaction list, filtered, with totals for every matching row. */
+    listTransactions(query: TransactionQuery): Promise<TransactionPage>;
 
     // Accounts
     createAccount(account: AccountInput): Promise<Account>;

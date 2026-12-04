@@ -258,6 +258,46 @@ export interface FinanceState {
     reconciliations: ReconciliationSession[];
 }
 
+/** One of the lists in FinanceState, for reloading only what a change touched. */
+export type StateKey = Exclude<keyof FinanceState, 'categories'>;
+
+export const STATE_KEYS: StateKey[] = [
+    'accounts',
+    'transactions',
+    'fxRates',
+    'valuations',
+    'securities',
+    'prices',
+    'investmentTransactions',
+    'reconciliations',
+];
+
+/** Filters for one page of the transaction list (LIST-10). */
+export interface TransactionQuery {
+    /** Matches description, category and amount. */
+    search?: string;
+    /** income / expense: money in or out only (no transfer or trade legs, no adjustments). */
+    kind?: 'all' | 'income' | 'expense';
+    accountId?: string;
+    category?: string;
+    limit: number;
+    offset: number;
+}
+
+export interface TransactionPage {
+    results: Transaction[];
+    /** Rows matching the filters, across all pages. */
+    count: number;
+    /** Income and spending of every matching row (not only this page), in the base currency. */
+    totals: {
+        income: number;
+        expense: number;
+        net: number;
+        /** Rows left out of the totals because their currency has no FX rate on their date. */
+        missingRates: number;
+    };
+}
+
 export const EMPTY_STATE: FinanceState = {
     accounts: [],
     transactions: [],

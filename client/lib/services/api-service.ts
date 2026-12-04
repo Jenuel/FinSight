@@ -16,6 +16,10 @@ import {
     Holding,
     ReconciliationSession,
     ReconciliationInput,
+    StateKey,
+    STATE_KEYS,
+    TransactionPage,
+    TransactionQuery,
 } from '../types';
 import { DataService, TokenGetter } from './data-service';
 import { parseDecimal, parseMoney, parseMoneyOrNull, toApiDecimal, toApiMoney } from '../money';
@@ -115,6 +119,14 @@ interface ApiReconciliation {
     id: string; account: string; period_start: string; period_end: string | null;
     opening_balance: Dec; expected_balance: DecOrNull; actual_balance: DecOrNull; variance: DecOrNull;
     status: ReconciliationSession['status']; created_at: string; closed_at: string | null;
+}
+
+interface ApiTransactionPage {
+    count: number;
+    next: string | null;
+    previous: string | null;
+    results: ApiTransaction[];
+    totals: { income: Dec; expense: Dec; net: Dec; missing_rates: number };
 }
 
 type Payload = Record<string, unknown>;
@@ -347,28 +359,48 @@ export class ApiService implements DataService {
 
     // --- Implementation ---
 
-    async fetchState(): Promise<FinanceState> {
-        const [accounts, transactions, fxRates, valuations, securities, prices, trades, reconciliations] = await Promise.all([
-            this.request<ApiAccount[]>('/accounts/'),
-            this.request<ApiTransaction[]>('/transactions/'),
-            this.request<ApiFxRate[]>('/fx-rates/'),
-            this.request<ApiValuation[]>('/valuations/'),
-            this.request<ApiSecurity[]>('/securities/'),
-            this.request<ApiPrice[]>('/prices/'),
-            this.request<ApiInvestmentTransaction[]>('/investment-transactions/'),
-            this.request<ApiReconciliation[]>('/reconciliations/'),
-        ]);
+    /** Fetches one list and maps it, keyed by its FinanceState name. */
+    private loaders: { [K in StateKey]: () => Promise<FinanceState[K]> } = {
+        accounts: async () => (await this.request<ApiAccount[]>('/accounts/')).map(this.mapAccountFromApi),
+        transactions: async () => (await this.request<ApiTransaction[]>('/transactions/')).map(this.mapTransactionFromApi),
+        fxRates: async () => (await this.request<ApiFxRate[]>('/fx-rates/')).map(this.mapFxRate),
+        valuations: async () => (await this.request<ApiValuation[]>('/valuations/')).map(this.mapValuation),
+        securities: async () => (await this.request<ApiSecurity[]>('/securities/')).map(this.mapSecurity),
+        prices: async () => (await this.request<ApiPrice[]>('/prices/')).map(this.mapPrice),
+        investmentTransactions: async () =>
+            (await this.request<ApiInvestmentTransaction[]>('/investment-transactions/')).map(this.mapInvestmentTransaction),
+        reconciliations: async () => (await this.request<ApiReconciliation[]>('/reconciliations/')).map(this.mapReconciliation),
+    };
 
+    async fetchState(parts: StateKey[] = STATE_KEYS): Promise<Partial<FinanceState>> {
+        const keys = Array.from(new Set(parts));
+        const lists = await Promise.all(keys.map((key) => this.loaders[key]()));
+        const state: Partial<FinanceState> = { categories: DEFAULT_CATEGORIES };
+        keys.forEach((key, i) => {
+            (state as Record<StateKey, unknown>)[key] = lists[i];
+        });
+        return state;
+    }
+
+    async listTransactions(query: TransactionQuery): Promise<TransactionPage> {
+        const params = new URLSearchParams({ limit: String(query.limit), offset: String(query.offset) });
+        if (query.search?.trim()) params.set('search', query.search.trim());
+        if (query.kind && query.kind !== 'all') {
+            params.set('transaction_type', query.kind);
+            params.set('cashflow', 'true');
+        }
+        if (query.accountId) params.set('account', query.accountId);
+        if (query.category) params.set('category', query.category);
+        const page = await this.request<ApiTransactionPage>(`/transactions/?${params.toString()}`);
         return {
-            accounts: accounts.map(this.mapAccountFromApi),
-            transactions: transactions.map(this.mapTransactionFromApi),
-            categories: DEFAULT_CATEGORIES, // Can be moved to backend later
-            fxRates: fxRates.map(this.mapFxRate),
-            valuations: valuations.map(this.mapValuation),
-            securities: securities.map(this.mapSecurity),
-            prices: prices.map(this.mapPrice),
-            investmentTransactions: trades.map(this.mapInvestmentTransaction),
-            reconciliations: reconciliations.map(this.mapReconciliation),
+            results: page.results.map(this.mapTransactionFromApi),
+            count: page.count,
+            totals: {
+                income: parseMoney(page.totals.income),
+                expense: parseMoney(page.totals.expense),
+                net: parseMoney(page.totals.net),
+                missingRates: page.totals.missing_rates,
+            },
         };
     }
 
