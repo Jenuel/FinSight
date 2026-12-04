@@ -6,6 +6,7 @@ import { Account, AccountType } from '@/lib/types';
 import { BASE_CURRENCY, currencySymbol, formatMoney, sumMoney, todayIso } from '@/lib/money';
 import { netWorthBase } from '@/lib/ledger';
 import { COVER_COLORS, ICONS, TYPE_GROUPS, TYPE_ICON, TYPE_LABELS, accountKind, dayLabel, emblemFor, guessType } from '@/lib/design';
+import { INSTITUTIONS, Institution, searchInstitutions } from '@/lib/institutions';
 import { CloseButton, ModalShell } from '@/components/ui/modal';
 import { ErrorNote, PathIcon, useAction, useToast } from '@/components/ui/bits';
 
@@ -254,6 +255,13 @@ function AccountSlip({
     const amount = parseAmount(form.balance);
     const sym = currencySymbol(form.currency);
     const suggestion = editing ? null : guessType(form.name);
+    // Preset banks and e-wallets (ACC-02): picking one fills in the name, type,
+    // colour and emblem, all of which stay editable.
+    const applyPreset = (inst: Institution) => {
+        setTypeError(null);
+        set({ name: inst.name, type: inst.type, color: inst.color, icon: inst.icon, iconSet: true });
+    };
+    const presetMatches = editing ? [] : searchInstitutions(form.name).filter((i) => i.name !== form.name.trim());
     const currencies = SLIP_CURRENCIES.includes(form.currency) ? SLIP_CURRENCIES : [...SLIP_CURRENCIES, form.currency];
 
     const pickType = (t: AccountType) => {
@@ -333,9 +341,44 @@ function AccountSlip({
                     ))}
                 </div>
 
+                {!editing && (
+                    <div className="col" style={{ gap: 6 }}>
+                        <label className="sliplbl" htmlFor="af-preset">Known bank or e-wallet</label>
+                        <select
+                            id="af-preset"
+                            className="in"
+                            value=""
+                            onChange={(e) => {
+                                const inst = INSTITUTIONS.find((i) => i.name === e.target.value);
+                                if (inst) applyPreset(inst);
+                            }}
+                        >
+                            <option value="">Pick one to fill in the details, or type below</option>
+                            {TYPE_GROUPS.map(([label, types]) => {
+                                const options = INSTITUTIONS.filter((i) => types.includes(i.type));
+                                return options.length === 0 ? null : (
+                                    <optgroup key={label} label={label}>
+                                        {options.map((i) => <option key={i.name} value={i.name}>{i.name} · {TYPE_LABELS[i.type]}</option>)}
+                                    </optgroup>
+                                );
+                            })}
+                        </select>
+                    </div>
+                )}
+
                 <div className="col" style={{ gap: 6 }}>
                     <label className="sliplbl" htmlFor="af-name">Name on the passbook</label>
                     <input id="af-name" className="slipline acname" value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder={NAME_PLACEHOLDER[form.type]} autoComplete="off" />
+                    {presetMatches.length > 0 && (
+                        <div className="wrap animate-fade-in" style={{ gap: 6 }} aria-label="Matching banks and e-wallets">
+                            {presetMatches.map((i) => (
+                                <button key={i.name} type="button" className="cpick" onClick={() => applyPreset(i)}>
+                                    <PathIcon d={ICONS[i.icon]} size={14} />
+                                    {i.name} · {TYPE_LABELS[i.type]}
+                                </button>
+                            ))}
+                        </div>
+                    )}
                     {suggestion && suggestion !== form.type && (
                         <button type="button" className="cpick animate-fade-in" style={{ alignSelf: 'flex-start', borderStyle: 'dashed' }} onClick={() => set({ type: suggestion, icon: TYPE_ICON[suggestion] })}>
                             Looks like {suggestion === 'ewallet' ? 'an e-wallet' : `a ${TYPE_LABELS[suggestion].toLowerCase()}`}. Use that type?

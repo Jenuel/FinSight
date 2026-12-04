@@ -1,4 +1,5 @@
 import { AccountType, ALL_CATEGORIES } from './types';
+import { matchInstitution } from './institutions';
 
 /**
  * Presentation helpers for the passbook redesign: colours, icon paths and
@@ -232,7 +233,12 @@ export function emblemFor(icon: string | undefined, type: AccountType): keyof ty
     return TYPE_ICON[type];
 }
 
-/** The design's name-based type suggestion ("Looks like a credit card"). */
+/**
+ * The design's name-based type suggestion ("Looks like a credit card", ACC-03).
+ * Words that name a product ("card", "loan", "savings") win over the
+ * institution, so "BPI credit card" is a credit card even though BPI is a bank;
+ * a bare institution name ("GCash", "COL Financial") gives its usual type.
+ */
 export function guessType(name: string): AccountType | null {
     const n = (name || '').toLowerCase();
     if (/wallet|pay\b/.test(n)) return 'ewallet';
@@ -243,5 +249,5 @@ export function guessType(name: string): AccountType | null {
     if (/broker|invest|stock|etf/.test(n)) return 'investment';
     if (/saving/.test(n)) return 'savings';
     if (/checking|payroll|current/.test(n)) return 'checking';
-    return null;
+    return matchInstitution(n)?.type ?? null;
 }
