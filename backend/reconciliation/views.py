@@ -1,6 +1,7 @@
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from accounts.query_params import uuid_param
 from .models import ReconciliationSession
 from .serializers import ReconciliationSessionSerializer, ReconciliationCloseSerializer
 
@@ -16,7 +17,7 @@ class ReconciliationSessionViewSet(viewsets.ModelViewSet):
         )
 
         # Query parameter filtering
-        account_id = self.request.query_params.get('account')
+        account_id = uuid_param(self.request, 'account')
         if account_id:
             queryset = queryset.filter(account_id=account_id)
 

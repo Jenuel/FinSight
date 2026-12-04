@@ -1,5 +1,6 @@
 from rest_framework import viewsets
 from .models import Account, ValuationEntry
+from .query_params import uuid_param
 from .serializers import AccountSerializer, ValuationEntrySerializer
 
 class AccountViewSet(viewsets.ModelViewSet):
@@ -24,7 +25,7 @@ class ValuationEntryViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         queryset = ValuationEntry.objects.select_related('account').filter(account__user=self.request.user)
-        account_id = self.request.query_params.get('account')
+        account_id = uuid_param(self.request, 'account')
         if account_id:
             queryset = queryset.filter(account_id=account_id)
         return queryset

@@ -4,6 +4,7 @@ from rest_framework import viewsets, status, serializers
 from rest_framework.exceptions import ValidationError, NotFound
 from rest_framework.response import Response
 from accounts.models import Account
+from accounts.query_params import date_param, uuid_param
 from .models import Transaction
 from .serializers import TransactionSerializer, rate_book_from_context
 from .services import create_transfer, delete_transfer, TransferError
@@ -22,7 +23,7 @@ class TransactionViewSet(viewsets.ModelViewSet):
         )
 
         # Query parameter filtering
-        account_id = self.request.query_params.get('account')
+        account_id = uuid_param(self.request, 'account')
         if account_id:
             queryset = queryset.filter(account_id=account_id)
 
@@ -34,11 +35,11 @@ class TransactionViewSet(viewsets.ModelViewSet):
         if category:
             queryset = queryset.filter(category__iexact=category)
 
-        start_date = self.request.query_params.get('start_date')
+        start_date = date_param(self.request, 'start_date')
         if start_date:
             queryset = queryset.filter(transaction_date__gte=start_date)
 
-        end_date = self.request.query_params.get('end_date')
+        end_date = date_param(self.request, 'end_date')
         if end_date:
             queryset = queryset.filter(transaction_date__lte=end_date)
 
@@ -50,7 +51,7 @@ class TransactionViewSet(viewsets.ModelViewSet):
         if reconciliation_status:
             queryset = queryset.filter(reconciliation_status=reconciliation_status)
 
-        reconciliation_session = self.request.query_params.get('reconciliation_session')
+        reconciliation_session = uuid_param(self.request, 'reconciliation_session')
         if reconciliation_session:
             queryset = queryset.filter(reconciliation_session_id=reconciliation_session)
 
@@ -62,7 +63,7 @@ class TransactionViewSet(viewsets.ModelViewSet):
         if is_backdated is not None:
             queryset = queryset.filter(is_backdated=is_backdated.lower() in ('true', '1', 't'))
 
-        transfer_group = self.request.query_params.get('transfer_group')
+        transfer_group = uuid_param(self.request, 'transfer_group')
         if transfer_group:
             queryset = queryset.filter(transfer_group=transfer_group)
 

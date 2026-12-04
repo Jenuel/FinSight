@@ -8,6 +8,7 @@ from rest_framework.decorators import api_view
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
+from accounts.query_params import uuid_param
 from fx.services import RateBook, base_currency, quantize_money
 from .models import Security, Price, InvestmentTransaction
 from .serializers import SecuritySerializer, PriceSerializer, InvestmentTransactionSerializer
@@ -43,7 +44,7 @@ class PriceViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         queryset = Price.objects.select_related('security').filter(security__user=self.request.user)
-        security = self.request.query_params.get('security')
+        security = uuid_param(self.request, 'security')
         if security:
             queryset = queryset.filter(security_id=security)
         return queryset
@@ -67,10 +68,13 @@ class InvestmentTransactionViewSet(
         queryset = InvestmentTransaction.objects.select_related('security', 'account').filter(
             account__user=self.request.user
         )
-        for param in ('account', 'security', 'kind'):
-            value = self.request.query_params.get(param)
+        for param in ('account', 'security'):
+            value = uuid_param(self.request, param)
             if value:
-                queryset = queryset.filter(**{param if param == 'kind' else f'{param}_id': value})
+                queryset = queryset.filter(**{f'{param}_id': value})
+        kind = self.request.query_params.get('kind')
+        if kind:
+            queryset = queryset.filter(kind=kind)
         return queryset
 
     def create(self, request, *args, **kwargs):
@@ -120,7 +124,7 @@ def holdings(request):
     trades = InvestmentTransaction.objects.select_related('security', 'account').filter(
         account__user=request.user
     )
-    account_id = request.query_params.get('account')
+    account_id = uuid_param(request, 'account')
     if account_id:
         trades = trades.filter(account_id=account_id)
     trades = list(trades)
