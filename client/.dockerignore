@@ -1,0 +1,20 @@
+# Rebuilt inside the image; copying the host's copies would be slow and, for
+# node_modules, platform-specific (a Windows install doesn't run on Alpine).
+node_modules
+.next
+out
+build
+coverage
+tsconfig.tsbuildinfo
+
+# Secrets never enter the build context. NEXT_PUBLIC_* values arrive as build args.
+.env
+.env.*
+*.pem
+.clerk
+
+npm-debug.log*
+.DS_Store
+.git
+Dockerfile
+.dockerignore

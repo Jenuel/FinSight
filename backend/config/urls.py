@@ -56,5 +56,8 @@ urlpatterns = [
     path('api/', include('accounts.urls')),
     path('api/', include('transactions.urls')),
     path('api/', include('reconciliation.urls')),
+    path('api/', include('fx.urls')),
+    path('api/', include('investments.urls')),
+    path('api/', include('networth.urls')),
 ]
 

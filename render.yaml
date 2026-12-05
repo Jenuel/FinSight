@@ -1,6 +1,6 @@
 # Render blueprint for the FinSight Django API.
-# The frontend deploys separately on Vercel (see frontend/.env.example for the
-# variables it needs).
+# The web app (client/) deploys separately on Vercel (see client/.env.example
+# for the variables it needs, and docs/deployment.md).
 #
 # Secrets policy: every value below is either non-secret config or `sync: false`,
 # which means Render prompts for it and stores it in the dashboard. No secret is
