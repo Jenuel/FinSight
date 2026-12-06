@@ -53,6 +53,15 @@ DEBUG = env_flag('DEBUG', 'False')
 # Comma-separated list, e.g. "finsight.example.com,www.finsight.example.com".
 ALLOWED_HOSTS = env_list('ALLOWED_HOSTS')
 
+# On Render, trust the service's own onrender.com hostname without retyping it.
+# Render sets RENDER_EXTERNAL_HOSTNAME for web services, and its health check
+# sends that hostname as Host, so a typo in ALLOWED_HOSTS would otherwise fail
+# every health check and the deploy. This adds exactly one platform-assigned
+# name, never a wildcard; off Render the variable is unset and nothing changes.
+RENDER_EXTERNAL_HOSTNAME = os.getenv('RENDER_EXTERNAL_HOSTNAME', '')
+if RENDER_EXTERNAL_HOSTNAME and RENDER_EXTERNAL_HOSTNAME not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)
+
 
 # Application definition
 
@@ -210,6 +219,10 @@ CORS_ALLOWED_ORIGINS = env_list('CORS_ALLOWED_ORIGINS')
 # session cookies. Behind an HTTPS proxy (e.g. https://finsight-api.onrender.com) the
 # admin login form fails CSRF validation unless its origin is listed here.
 CSRF_TRUSTED_ORIGINS = env_list('CSRF_TRUSTED_ORIGINS')
+# The service's own https:// origin on Render (see RENDER_EXTERNAL_HOSTNAME above).
+RENDER_EXTERNAL_URL = os.getenv('RENDER_EXTERNAL_URL', '')
+if RENDER_EXTERNAL_URL and RENDER_EXTERNAL_URL not in CSRF_TRUSTED_ORIGINS:
+    CSRF_TRUSTED_ORIGINS.append(RENDER_EXTERNAL_URL)
 
 # Clerk JWT configuration
 CLERK_JWKS_URL = os.getenv('CLERK_JWKS_URL', '')
@@ -256,6 +269,12 @@ if not DEBUG:
     # Without this, SECURE_SSL_REDIRECT would redirect forever.
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     SECURE_SSL_REDIRECT = True
+    # The platform health check may reach the container over plain HTTP without
+    # X-Forwarded-Proto. Render counts any 3xx as healthy, so the redirect would
+    # report "healthy" without ever running the database check in the health
+    # view. The endpoint returns only {"status": ...}, and public traffic still
+    # arrives over HTTPS through the proxy.
+    SECURE_REDIRECT_EXEMPT = [r'^api/health/$']
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     SECURE_HSTS_SECONDS = 31536000  # 1 year
