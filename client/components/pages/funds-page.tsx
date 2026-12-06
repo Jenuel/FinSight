@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useFinance } from '@/lib/context';
 import { Account, FUND_COLORS, FundAllocation } from '@/lib/types';
 import { currencySymbol, formatMoney, parseMoney, subMoney, sumMoney, todayIso } from '@/lib/money';
+import { useRequestId } from '@/lib/request-id';
 import { TYPE_LABELS, dayLabel, slipSerial } from '@/lib/design';
 import {
     DEFAULT_FUND_COLOR,
@@ -57,7 +58,8 @@ interface Ctx {
     money: (n: number) => string;
     today: string;
     /** Reallocate between funds (or Unassigned). Leaves the account balance alone. */
-    move: (from: string, to: string, amount: number) => Promise<void>;
+    /** requestId: one per move the person means, kept across a retry (F-10). */
+    move: (from: string, to: string, amount: number, requestId?: string) => Promise<void>;
     onClose: () => void;
 }
 
@@ -103,8 +105,8 @@ export function FundsPage({ accountId, onBack }: { accountId: string; onBack: ()
     const pocket = (id: string): Pocket => all.find((p) => p.id === id) ?? all[0];
     const today = todayIso();
 
-    const move = (from: string, to: string, amount: number) =>
-        moveFunds({ accountId: account.id, fromFundId: apiFundId(from), toFundId: apiFundId(to), amount });
+    const move = (from: string, to: string, amount: number, requestId?: string) =>
+        moveFunds({ accountId: account.id, fromFundId: apiFundId(from), toFundId: apiFundId(to), amount, requestId });
 
     const close = () => setModal(null);
     const ctx: Ctx = { account, cur, funds, un, all, pocket, money, today, move, onClose: close };
@@ -406,6 +408,8 @@ interface TxForm {
 }
 
 function TxSlip({ ctx, init }: { ctx: Ctx; init: Partial<TxForm> }) {
+    const [requestId] = useRequestId();
+    const [moveRequestId, renewMoveRequestId] = useRequestId();
     const { addTransaction } = useFinance();
     const say = useToast();
     const { run, busy } = useAction();
@@ -436,11 +440,11 @@ function TxSlip({ ctx, init }: { ctx: Ctx; init: Partial<TxForm> }) {
             fixes.push({
                 label: `Move ${money(short)} in from ${donor.name}`,
                 act: () => void run(
-                    () => ctx.move(donor.id, sel.id, short),
+                    () => ctx.move(donor.id, sel.id, short, moveRequestId),
                     setError,
                     `${money(short)} moved from ${donor.name} to ${sel.name}`,
                     'Could not move the money.',
-                ),
+                ).then((ok) => { if (ok) renewMoveRequestId(); }),
             });
         }
         if (enough) fixes.push({ label: `Spend from ${enough.name} instead`, act: () => set({ fund: enough.id }) });
@@ -476,6 +480,7 @@ function TxSlip({ ctx, init }: { ctx: Ctx; init: Partial<TxForm> }) {
                 date: new Date(today).toISOString(),
                 tags: [],
                 ...(splitting ? { fundSplit: parts } : { fundId: apiFundId(sel.id) }),
+                requestId,
             }),
             setError,
             undefined,
@@ -639,6 +644,7 @@ function TxSlip({ ctx, init }: { ctx: Ctx; init: Partial<TxForm> }) {
 interface MoveForm { from: string; to: string; amt: string }
 
 function MoveSheet({ ctx, init }: { ctx: Ctx; init: Partial<MoveForm> }) {
+    const [requestId] = useRequestId();
     const { run, busy } = useAction();
     const { account, cur, all, pocket, money } = ctx;
     const [form, setForm] = useState<MoveForm>({ from: UNASSIGNED, to: UNASSIGNED, amt: '', ...init });
@@ -663,7 +669,7 @@ function MoveSheet({ ctx, init }: { ctx: Ctx; init: Partial<MoveForm> }) {
     const save = async () => {
         if (cant || busy) return;
         const ok = await run(
-            () => ctx.move(form.from, form.to, amt),
+            () => ctx.move(form.from, form.to, amt, requestId),
             setError,
             `${money(amt)} moved to ${to.name}. Balance unchanged.`,
             'Could not move the money.',
@@ -724,6 +730,7 @@ function MoveSheet({ ctx, init }: { ctx: Ctx; init: Partial<MoveForm> }) {
 const FUND_IDEAS = ['Gifts', 'School', 'Health', 'Car upkeep'];
 
 function NewFundSheet({ ctx }: { ctx: Ctx }) {
+    const [requestId] = useRequestId();
     const { addFund } = useFinance();
     const { run, busy } = useAction();
     const { account, cur, funds, un, money } = ctx;
@@ -749,7 +756,7 @@ function NewFundSheet({ ctx }: { ctx: Ctx }) {
     const save = async () => {
         if (cant || busy) return;
         const ok = await run(
-            () => addFund({ accountId: account.id, name: trimmed, color, startingAmount: Math.max(amt, 0) }),
+            () => addFund({ accountId: account.id, name: trimmed, color, startingAmount: Math.max(amt, 0), requestId }),
             setSaveError,
             `${trimmed} fund started`,
             'Could not start the fund.',

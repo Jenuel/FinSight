@@ -5,6 +5,7 @@ import { useFinance } from '@/lib/context';
 import { Account, AccountType } from '@/lib/types';
 import { BASE_CURRENCY, currencySymbol, formatMoney, sumMoney, todayIso } from '@/lib/money';
 import { classificationFor, isOrphanedTransferLeg, netWorthBase } from '@/lib/ledger';
+import { useRequestId } from '@/lib/request-id';
 import { COVER_COLORS, ICONS, TYPE_GROUPS, TYPE_ICON, TYPE_LABELS, accountKind, dayLabel, emblemFor, guessType } from '@/lib/design';
 import { INSTITUTIONS, Institution, searchInstitutions } from '@/lib/institutions';
 import { CloseButton, ModalShell } from '@/components/ui/modal';
@@ -86,7 +87,9 @@ export function AccountsPage({ onOpenFunds }: { onOpenFunds?: (accountId: string
     const { assets, liabilities, netWorth } = netWorthBase(state.accounts);
     const leftOut = state.accounts.filter((a) => a.currentValueBase === null);
 
-    const openNew = () => { setFormError(null); setForm(newForm()); };
+    // One id per account the person adds, kept if they retry a failed save.
+    const [createRequestId, renewCreateRequestId] = useRequestId();
+    const openNew = () => { setFormError(null); setForm(newForm()); renewCreateRequestId(); };
     const openEdit = (a: Account) => {
         setFormError(null);
         setForm({ id: a.id, name: a.name, type: a.type, currency: a.currency, color: a.color, icon: emblemFor(a.icon, a.type), iconSet: true, openedOn: a.openedOn ?? todayIso(), balance: '' });
@@ -190,7 +193,7 @@ export function AccountsPage({ onOpenFunds }: { onOpenFunds?: (accountId: string
                                     ...(current && current.currency !== f.currency ? { currency: f.currency } : {}),
                                 });
                             } else {
-                                await addAccount({ name: f.name.trim(), type: f.type, currency: f.currency, color: f.color, icon: f.icon, balance: k === 'inv' ? 0 : amount, openedOn: f.openedOn });
+                                await addAccount({ name: f.name.trim(), type: f.type, currency: f.currency, color: f.color, icon: f.icon, balance: k === 'inv' ? 0 : amount, openedOn: f.openedOn, requestId: createRequestId });
                             }
                         }, setFormError, f.id ? 'Account updated' : `${f.name.trim()} added`, 'Could not save the account.');
                         if (ok) close();

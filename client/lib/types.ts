@@ -54,6 +54,8 @@ export interface AccountInput {
     /** Opening balance (ledger accounts) or first valuation (manual accounts). */
     balance: number;
     openedOn?: string;
+    /** Sent as `request_id`: a retried save with the same id records once (lib/request-id.ts). */
+    requestId?: string;
 }
 
 /**
@@ -98,7 +100,10 @@ export interface FundChoice {
 }
 
 /** What a client supplies to record a transaction. */
-export type TransactionInput = Omit<Transaction, 'id'> & FundChoice;
+export type TransactionInput = Omit<Transaction, 'id'> & FundChoice & {
+    /** Sent as `request_id`: a retried save with the same id records once (lib/request-id.ts). */
+    requestId?: string;
+};
 
 /** The colours a fund can have: `key` is what the API stores, `hex` what the UI draws. */
 export const FUND_COLORS = [
@@ -136,6 +141,8 @@ export interface FundInput {
     color: string;
     /** Moved in from Unassigned when the fund starts. */
     startingAmount: number;
+    /** Sent as `request_id`: a retried save with the same id records once (lib/request-id.ts). */
+    requestId?: string;
 }
 
 /** A reallocation inside one account: the balance stays the same. null is Unassigned. */
@@ -145,6 +152,8 @@ export interface FundMoveInput {
     toFundId: string | null;
     amount: number;
     note?: string;
+    /** Sent as `request_id`: a retried save with the same id records once (lib/request-id.ts). */
+    requestId?: string;
 }
 
 /**
@@ -182,6 +191,8 @@ export interface TransferInput {
     fee?: number;
     date: string;
     description?: string;
+    /** Sent as `request_id`: a retried save with the same id records once (lib/request-id.ts). */
+    requestId?: string;
 }
 
 export interface FxRate {
@@ -253,6 +264,8 @@ export interface InvestmentTransactionInput {
     /** Required when the cash account's currency differs from the security's. */
     cashAmount?: number | null;
     note?: string;
+    /** Sent as `request_id`: a retried save with the same id records once (lib/request-id.ts). */
+    requestId?: string;
 }
 
 export interface Holding {

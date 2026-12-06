@@ -43,6 +43,14 @@ const UNIT_PRICE_PLACES = 6; // investments.InvestmentTransaction.price, investm
  */
 export type ApiErrorKind = 'network' | 'auth' | 'http';
 
+
+/**
+ * `request_id` for a create, when the slip sent one: the server records a
+ * repeat with the same id once and replays the first response (F-10).
+ */
+function withRequestId(id?: string): { request_id?: string } {
+    return id ? { request_id: id } : {};
+}
 export class ApiError extends Error {
     constructor(
         message: string,
@@ -502,7 +510,7 @@ export class ApiService implements DataService {
     }
 
     async createAccount(accountData: AccountInput): Promise<Account> {
-        const result = await this.post<ApiAccount>('/accounts/', this.mapAccountToApi(accountData, true));
+        const result = await this.post<ApiAccount>('/accounts/', { ...this.mapAccountToApi(accountData, true), ...withRequestId(accountData.requestId) });
         return this.mapAccountFromApi(result);
     }
 
@@ -527,7 +535,7 @@ export class ApiService implements DataService {
         } else if (transactionData.fundId !== undefined) {
             payload.fund = transactionData.fundId;
         }
-        const result = await this.post<ApiTransaction>('/transactions/', payload);
+        const result = await this.post<ApiTransaction>('/transactions/', { ...payload, ...withRequestId(transactionData.requestId) });
         return this.mapTransactionFromApi(result);
     }
 
@@ -552,6 +560,7 @@ export class ApiService implements DataService {
             fee: t.fee ? toApiMoney(t.fee) : null,
             date: t.date.slice(0, 10),
             description: t.description ?? '',
+            ...withRequestId(t.requestId),
         });
     }
 
@@ -608,6 +617,7 @@ export class ApiService implements DataService {
             cash_account: t.cashAccountId || null,
             cash_amount: t.cashAmount === undefined || t.cashAmount === null ? null : toApiMoney(t.cashAmount),
             note: t.note ?? '',
+            ...withRequestId(t.requestId),
         }));
     }
 
@@ -644,6 +654,7 @@ export class ApiService implements DataService {
             name: f.name,
             color: fundKey(f.color),
             starting_amount: toApiMoney(f.startingAmount),
+            ...withRequestId(f.requestId),
         }));
     }
 
@@ -654,6 +665,7 @@ export class ApiService implements DataService {
             to_fund: m.toFundId,
             amount: toApiMoney(m.amount),
             note: m.note ?? '',
+            ...withRequestId(m.requestId),
         });
     }
 

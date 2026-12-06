@@ -6,6 +6,7 @@ import { Account, DEFAULT_CATEGORIES, Transaction, TransactionType } from '@/lib
 import { parseQuickLog } from '@/lib/quick-log-parser';
 import { currencySymbol, formatMoney, subMoney, todayIso } from '@/lib/money';
 import { isLedgerAccount, isOrphanedTradeLeg, isOrphanedTransferLeg } from '@/lib/ledger';
+import { useRequestId } from '@/lib/request-id';
 import { amountInWords, categoryColor, categoryName, dayLabel, slipSerial, TabId } from '@/lib/design';
 import { CloseButton, ModalShell, Sheet } from '@/components/ui/modal';
 import { PathIcon, useAction, useConfirm, useToast } from '@/components/ui/bits';
@@ -338,6 +339,7 @@ function QuickLog({ open, viaHotkey, onClose, onFullForm }: {
     onFullForm: (draft: TxDraft) => void;
 }) {
     const { state, addTransaction } = useFinance();
+    const [requestId, renewRequestId] = useRequestId();
     const { fundsOf } = useFunds();
     const ledgerAccounts = useMemo(() => state.accounts.filter(isLedgerAccount), [state.accounts]);
     const { run, busy } = useAction();
@@ -455,6 +457,7 @@ function QuickLog({ open, viaHotkey, onClose, onFullForm }: {
 
     const reset = () => {
         setLine(''); setOrig(null); setQo({}); setDd(null); setDdq(''); setPos(null); setSaveError(null);
+        renewRequestId();
     };
     const handleClose = () => { reset(); onClose(); };
 
@@ -472,6 +475,7 @@ function QuickLog({ open, viaHotkey, onClose, onFullForm }: {
                 tags: [],
                 // The server books the fund in the same write as the balance.
                 ...(qFunds.length ? { fundId: apiFundId(q.fund) } : {}),
+                requestId,
             }),
             setSaveError,
             undefined,
@@ -700,6 +704,8 @@ function TransactionSlip({ id, initial, onClose, onDelete }: {
     onDelete: (id: string) => void;
 }) {
     const { state, addTransaction, updateTransaction, moveFunds } = useFinance();
+    const [requestId] = useRequestId();
+    const [moveRequestId, renewMoveRequestId] = useRequestId();
     const { fundsOf } = useFunds();
     const ledgerAccounts = useMemo(() => state.accounts.filter(isLedgerAccount), [state.accounts]);
     const { run, busy } = useAction();
@@ -733,11 +739,11 @@ function TransactionSlip({ id, initial, onClose, onDelete }: {
             fundFixes.push({
                 label: `Move ${money(fundShort)} in from ${donor.name}`,
                 act: () => void run(
-                    () => moveFunds({ accountId: account.id, fromFundId: apiFundId(donor.id), toFundId: apiFundId(fundSel), amount: fundShort }),
+                    () => moveFunds({ accountId: account.id, fromFundId: apiFundId(donor.id), toFundId: apiFundId(fundSel), amount: fundShort, requestId: moveRequestId }),
                     setError,
                     `${money(fundShort)} moved from ${donor.name} to ${selPocket.name}`,
                     'Could not move the money.',
-                ),
+                ).then((ok) => { if (ok) renewMoveRequestId(); }),
             });
         }
         if (enough) fundFixes.push({ label: `Use ${enough.name} instead`, act: () => setForm({ ...form, fundId: enough.id }) });
@@ -800,7 +806,7 @@ function TransactionSlip({ id, initial, onClose, onDelete }: {
             () => (id
                 ? updateTransaction(id, payload)
                 // The server books the fund in the same write as the balance.
-                : addTransaction({ ...payload, tags: [], ...(funds.length ? { fundId: apiFundId(fundSel) } : {}) })),
+                : addTransaction({ ...payload, tags: [], ...(funds.length ? { fundId: apiFundId(fundSel) } : {}), requestId })),
             setError,
             id ? 'Changes saved' : 'Transaction saved',
             'Could not save the transaction.',
@@ -1086,6 +1092,7 @@ function LockedSheet({ txnId, onClose, onDelete, onGoToInvestments, onGoToReconc
 
 function TransferSlip({ onClose }: { onClose: () => void }) {
     const { state, addTransfer } = useFinance();
+    const [requestId] = useRequestId();
     const accounts = useMemo(() => state.accounts.filter(isLedgerAccount), [state.accounts]);
     const { run, busy } = useAction();
     const today = todayIso();
@@ -1147,6 +1154,7 @@ function TransferSlip({ onClose }: { onClose: () => void }) {
                 fee: fee ? feeValue : undefined,
                 date,
                 description: description.trim() || undefined,
+                requestId,
             }),
             setError,
             'Transfer recorded',

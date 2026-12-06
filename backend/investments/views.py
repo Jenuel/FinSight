@@ -11,6 +11,7 @@ from rest_framework.throttling import UserRateThrottle
 
 from accounts.query_params import uuid_param
 from config.throttles import ReportsRateThrottle
+from funds.idempotency import run_once
 from fx.services import RateBook, base_currency, quantize_money
 from .models import Security, Price, InvestmentTransaction
 from .serializers import SecuritySerializer, PriceSerializer, InvestmentTransactionSerializer
@@ -81,6 +82,10 @@ class InvestmentTransactionViewSet(
         return queryset
 
     def create(self, request, *args, **kwargs):
+        # A repeated save with the same `request_id` records one trade.
+        return run_once(request, 'investment-transactions.create', lambda: self._create(request))
+
+    def _create(self, request):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data

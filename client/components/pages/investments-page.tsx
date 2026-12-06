@@ -5,6 +5,7 @@ import { useFinance } from '@/lib/context';
 import { AssetType, Holding, InvestmentKind, InvestmentTransaction } from '@/lib/types';
 import { BASE_CURRENCY, formatMoney, formatQuantity, sumMoney, todayIso } from '@/lib/money';
 import { isLedgerAccount } from '@/lib/ledger';
+import { useRequestId } from '@/lib/request-id';
 import { dayLabel } from '@/lib/design';
 import { Sheet } from '@/components/ui/modal';
 import { ErrorNote, useAction, useConfirm, useToast } from '@/components/ui/bits';
@@ -111,7 +112,10 @@ export function InvestmentsPage() {
             ? `Counts as income in ${cashAccount.name}.`
             : `Cash side in ${cashAccount.name} is a trade, not spending.`;
 
+    // One id per trade the person enters, kept if they retry a failed save.
+    const [tradeRequestId, renewTradeRequestId] = useRequestId();
     const openTrade = () => {
+        renewTradeRequestId();
         const firstCur = state.securities[0]?.currency ?? BASE_CURRENCY;
         setTrade({ ...emptyTrade, cashAccountId: cashAccounts.find((a) => a.currency === firstCur)?.id ?? '' });
         setTradeError(null);
@@ -142,6 +146,7 @@ export function InvestmentsPage() {
             cashAccountId: trade.cashAccountId || null,
             cashAmount: needsCashAmount ? num(trade.cashAmount) : null,
             note: '',
+            requestId: tradeRequestId,
         }), setTradeError, 'Trade recorded', 'Could not record the trade.');
         if (ok) setTradeOpen(false);
     };

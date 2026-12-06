@@ -1,5 +1,6 @@
 from django.db.models import Count, Q
 from rest_framework import viewsets
+from funds.idempotency import run_once
 from .models import Account, ValuationEntry
 from .query_params import uuid_param
 from .serializers import AccountSerializer, ValuationEntrySerializer
@@ -16,6 +17,13 @@ class AccountViewSet(viewsets.ModelViewSet):
         # owner is what makes object-level permissions implicit on detail routes.
         return Account.objects.filter(user=self.request.user).annotate(
             fund_count=Count('funds', filter=Q(funds__status='active'))
+        )
+
+    def create(self, request, *args, **kwargs):
+        # A repeated save with the same `request_id` creates one account.
+        return run_once(
+            request, 'accounts.create',
+            lambda: super(AccountViewSet, self).create(request, *args, **kwargs),
         )
 
     def perform_create(self, serializer):

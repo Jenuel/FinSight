@@ -498,7 +498,8 @@ export class LocalStorageService implements DataService {
 
     async createTransaction(input: TransactionInput): Promise<Transaction> {
         const state = getStorageDataSync();
-        const { fundId, fundSplit, ...transactionData } = input;
+        const { fundId, fundSplit, requestId: _requestId, ...transactionData } = input;
+        void _requestId; // Local saves can't be lost in transit, so there is nothing to replay.
         requireLedger(state, transactionData.accountId);
         refuseFutureDate(transactionData.date);
         refuseInClosedPeriod(state, transactionData.accountId, transactionData.date);
