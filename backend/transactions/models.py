@@ -128,6 +128,12 @@ class Transaction(models.Model):
 
     objects = TransactionQuerySet.as_manager()
 
+    # Which fund pocket this write's money goes to or comes from: a
+    # funds.services.FundPlan, set by the caller just before save(). Not a
+    # column: the link lives on FundAllocation rows. None means "as before"
+    # (Unassigned for a new row). Cleared by save().
+    fund_plan = None
+
     class Meta:
         ordering = ['-transaction_date', '-created_at']
 
@@ -159,8 +165,14 @@ class Transaction(models.Model):
         return amount if self.transaction_type == 'income' else -amount
 
     def save(self, *args, **kwargs):
+        # Fund allocations follow every balance change, inside this same atomic
+        # block and account lock, so funds + Unassigned can never drift from the
+        # balance. Imported here: the funds app's models import this module.
+        from funds.services import sync_transaction
+
         is_new = self._state.adding
         amount_decimal = Decimal(str(self.amount))
+        plan, self.fund_plan = self.fund_plan, None
 
         with transaction.atomic():
             if is_new:
@@ -175,6 +187,12 @@ class Transaction(models.Model):
                 # the atomic block rolls back the balance write and the object is
                 # left in its original (pre-mutation) state.
                 super().save(*args, **kwargs)
+                try:
+                    sync_transaction(self, account, removed=Decimal('0'), added=self.signed_amount, plan=plan)
+                except Exception:
+                    # Rolled back with the rest: let the object be saved again as new.
+                    self._state.adding = True
+                    raise
                 self.account = account
             else:
                 old = Transaction.objects.get(pk=self.pk)
@@ -201,6 +219,10 @@ class Transaction(models.Model):
                         new_account.balance -= amount_decimal
                     new_account.save(update_fields=['balance', 'updated_at'])
                     super().save(*args, **kwargs)
+                    # Funds belong to one account: the old account's pockets
+                    # give the money back, the new account's pockets take it.
+                    sync_transaction(self, old_account, removed=old.signed_amount, added=Decimal('0'))
+                    sync_transaction(self, new_account, removed=Decimal('0'), added=self.signed_amount, plan=plan)
                     self.account = new_account
                 else:
                     account = Account.objects.select_for_update().get(pk=self.account_id)
@@ -214,9 +236,12 @@ class Transaction(models.Model):
                         account.balance -= amount_decimal
                     account.save(update_fields=['balance', 'updated_at'])
                     super().save(*args, **kwargs)
+                    sync_transaction(self, account, removed=old.signed_amount, added=self.signed_amount, plan=plan)
                     self.account = account
 
     def delete(self, *args, **kwargs):
+        from funds.services import sync_transaction
+
         amount_decimal = Decimal(str(self.amount))
         with transaction.atomic():
             account = Account.objects.select_for_update().get(pk=self.account_id)
@@ -225,4 +250,7 @@ class Transaction(models.Model):
             else:
                 account.balance += amount_decimal
             account.save(update_fields=['balance', 'updated_at'])
+            # Before the row goes: its pockets get their money back (or give
+            # back a deposit), and the delete is refused if one would go negative.
+            sync_transaction(self, account, removed=self.signed_amount, added=Decimal('0'), deleting=True)
             super().delete(*args, **kwargs)

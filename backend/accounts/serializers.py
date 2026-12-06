@@ -58,6 +58,12 @@ class AccountSerializer(serializers.ModelSerializer):
     current_value = serializers.SerializerMethodField()
     # The same, in the base currency (PHP). Null when an FX rate is missing.
     current_value_base = serializers.SerializerMethodField()
+    # Funds (see the funds app). `funds_eligible`: the type can hold funds
+    # (savings, checking, e-wallet, cash). `fund_count`: active funds, for the
+    # Accounts page's "Set up funds" / "N funds" button.
+    funds_enabled = serializers.BooleanField(read_only=True)
+    funds_eligible = serializers.BooleanField(read_only=True)
+    fund_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Account
@@ -75,6 +81,9 @@ class AccountSerializer(serializers.ModelSerializer):
             'valuation_mode',
             'current_value',
             'current_value_base',
+            'funds_enabled',
+            'funds_eligible',
+            'fund_count',
             'color',
             'icon',
             'created_at',
@@ -111,15 +120,35 @@ class AccountSerializer(serializers.ModelSerializer):
         value = self._values(obj)[1]
         return None if value is None else str(value)
 
+    def get_fund_count(self, obj):
+        count = getattr(obj, 'fund_count', None)
+        if count is None:
+            count = obj.funds.filter(status='active').count() if obj.pk else 0
+        return count
+
     def validate_currency(self, value):
         if self.instance and value != self.instance.currency and self.instance.has_activity():
             raise serializers.ValidationError(
                 'Currency cannot change once the account has transactions, valuations or trades: '
                 'every recorded amount is in the current currency.'
             )
+        if self.instance and value != self.instance.currency and self.instance.has_active_funds():
+            # Every fund amount is in the account's currency.
+            raise serializers.ValidationError(
+                'Currency cannot change while the account has funds. Archive its funds first.'
+            )
         return value
 
     def validate_account_type(self, value):
+        if (
+            self.instance
+            and value not in Account.FUND_TYPES
+            and self.instance.has_active_funds()
+        ):
+            raise serializers.ValidationError(
+                'Only savings, checking, e-wallet and cash accounts can have funds. '
+                "Archive this account's funds before changing its type."
+            )
         if (
             self.instance
             and Account.valuation_mode_for(value) != self.instance.valuation_mode

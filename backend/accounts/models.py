@@ -36,6 +36,10 @@ class Account(models.Model):
     MANUAL_TYPES = frozenset({'property', 'vehicle', 'other_asset'})
     # Valued at market from investment holdings (see the investments app).
     MARKET_TYPES = frozenset({'investment'})
+    # Types whose balance can be split into funds (see the funds app). Only
+    # cash-like accounts: a credit card or loan balance is money owed, and an
+    # investment or property value isn't spendable cash.
+    FUND_TYPES = frozenset({'savings', 'checking', 'ewallet', 'cash'})
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     # Every account must have an owner: ownership is the only thing scoping one
@@ -65,6 +69,11 @@ class Account(models.Model):
     )
     color = models.CharField(max_length=50, blank=True, default='green')
     icon = models.CharField(max_length=50, blank=True, default='account_balance')
+    # Set the first time a fund is created on the account, and never cleared:
+    # from then on every balance change also writes a fund allocation, so the
+    # funds and Unassigned keep adding up to `balance`. Accounts that never use
+    # funds skip all fund work (funds.services.sync_transaction).
+    funds_enabled = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -99,6 +108,13 @@ class Account(models.Model):
     def valuation_mode(self):
         """'ledger' (balance from transactions), 'manual' (ValuationEntry) or 'market' (holdings)."""
         return self.valuation_mode_for(self.account_type)
+
+    @property
+    def funds_eligible(self):
+        return self.account_type in self.FUND_TYPES
+
+    def has_active_funds(self):
+        return self.funds.filter(status='active').exists()
 
     def delete(self, *args, **kwargs):
         # The cascade from Account removes rows through Django's Collector,

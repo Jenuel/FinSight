@@ -2,7 +2,7 @@ import uuid
 from collections import OrderedDict
 from decimal import Decimal
 
-from django.db.models import CharField, Q
+from django.db.models import CharField, Prefetch, Q
 from django.db.models.functions import Cast
 from rest_framework import viewsets, status, serializers
 from rest_framework.exceptions import ValidationError, NotFound
@@ -10,6 +10,9 @@ from rest_framework.pagination import LimitOffsetPagination
 from rest_framework.response import Response
 from accounts.models import Account
 from accounts.query_params import date_param, uuid_param
+from funds.idempotency import run_once
+from funds.serializers import OwnedFundField
+from funds.services import live_allocations
 from .models import Transaction
 from .serializers import TransactionSerializer, rate_book_from_context
 from .services import create_transfer, delete_transfer, TransferError
@@ -50,6 +53,9 @@ class TransactionViewSet(viewsets.ModelViewSet):
         # account_details; without it, listing N transactions costs N+1 queries.
         queryset = Transaction.objects.select_related('account').filter(
             account__user=self.request.user
+        ).prefetch_related(
+            # The fund chip on each row, without a query per transaction.
+            Prefetch('fund_allocations', queryset=live_allocations(), to_attr='live_fund_allocations')
         )
 
         # Query parameter filtering
@@ -117,6 +123,13 @@ class TransactionViewSet(viewsets.ModelViewSet):
         # order between pages; otherwise a row could show on two pages or none.
         return queryset.order_by('-transaction_date', '-created_at', '-id')
 
+    def create(self, request, *args, **kwargs):
+        # A repeated save with the same `request_id` records once.
+        return run_once(
+            request, 'transactions.create',
+            lambda: super(TransactionViewSet, self).create(request, *args, **kwargs),
+        )
+
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
         page = self.paginate_queryset(queryset)
@@ -180,6 +193,10 @@ class TransferSerializer(serializers.Serializer):
     fee = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
     date = serializers.DateField()
     description = serializers.CharField(required=False, allow_blank=True, default='')
+    # The pocket each leg uses on an account with funds; null or left out is
+    # Unassigned. The fee comes from the same pocket as the money sent.
+    from_fund = OwnedFundField(required=False, allow_null=True, default=None)
+    to_fund = OwnedFundField(required=False, allow_null=True, default=None)
 
     def _owned(self, value):
         if value.user != self.context['request'].user:
@@ -203,6 +220,9 @@ class TransferViewSet(viewsets.ViewSet):
     """
 
     def create(self, request):
+        return run_once(request, 'transfers.create', lambda: self._create(request))
+
+    def _create(self, request):
         serializer = TransferSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -215,6 +235,8 @@ class TransferViewSet(viewsets.ViewSet):
                 fee=data.get('fee'),
                 on_date=data['date'],
                 description=data.get('description', ''),
+                from_fund=data['from_fund'],
+                to_fund=data['to_fund'],
             )
         except TransferError as exc:
             raise ValidationError({'detail': str(exc)})

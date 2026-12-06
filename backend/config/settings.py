@@ -84,6 +84,7 @@ INSTALLED_APPS = [
     'fx.apps.FxConfig',
     'investments.apps.InvestmentsConfig',
     'networth.apps.NetworthConfig',
+    'funds.apps.FundsConfig',
 ]
 
 # Every FX rate is quoted against this currency, and net worth is reported in
@@ -244,6 +245,9 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
     ],
+    # Maps fund rule errors raised inside the ledger to 400 responses with a
+    # stable `code` (see config/exception_handler.py).
+    'EXCEPTION_HANDLER': 'config.exception_handler.exception_handler',
 }
 
 # Production hardening. A misconfigured production deploy should refuse to boot
