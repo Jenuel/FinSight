@@ -55,7 +55,8 @@ The API does not return `403` for authentication problems, or `409` for conflict
 | 400 | `"x" is not a valid choice.` | an enum field (`account_type`, `transaction_type`, `kind`, …) |
 | 400 | `Ensure that there are no more than N decimal places.` / `… N digits in total.` | decimal limits ([conventions](README.md#conventions)) |
 | 400 | `Ensure this value is greater than or equal to 0.01.` | transaction `amount` |
-| 400 | `Invalid pk "…" - object does not exist.` | a related ID that doesn't exist (or, on some fields, belongs to another user) |
+| 400 | `Invalid pk "…" - object does not exist.` | a related ID that doesn't exist or belongs to another user (the two are indistinguishable) |
+| 400 | `{"detail": "This list has more than 1000 rows. Page through it with ?limit= (up to 200) and ?offset=.", "code": "page_required"}` | an unpaged list over 1,000 rows ([paging](README.md#conventions)) |
 | 400 | `Currency must be a three-letter ISO 4217 code, e.g. PHP or USD.` | any `currency` |
 | 400 | `Date has wrong format. Use one of these formats instead: YYYY-MM-DD.` | any date field in a body |
 | 400 | `JSON parse error - …` (in `detail`) | malformed JSON body |

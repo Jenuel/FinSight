@@ -56,8 +56,7 @@ curl -s -X POST "$API/reconciliations/" -H "Authorization: Bearer $TOKEN" -H "Co
 
 | Status | Body | Cause |
 |---|---|---|
-| 400 | `{"account": ["You do not have permission to access this account."]}` | another user's account |
-| 400 | `{"account": ["Invalid pk \"…\" - object does not exist."]}` | unknown account |
+| 400 | `{"account": ["Invalid pk \"…\" - object does not exist."]}` | unknown account, or another user's |
 | 400 | `{"account": ["House is valued manual, not by transactions, so it has nothing to reconcile."]}` | a manual or investment account |
 | 400 | `{"account": ["Wallet already has an open reconciliation. Close or discard it first."]}` | the account already has an open session |
 | 400 | `{"period_end": ["The period has to end after it starts."]}` | |

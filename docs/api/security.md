@@ -39,7 +39,9 @@ DRF throttling is on (`REST_FRAMEWORK` in `backend/config/settings.py`). Over th
 - CI runs `manage.py check --deploy --fail-level WARNING` with production-like settings, so a weakened default fails the build.
 
 ## Django admin
-`/admin/` is mounted in every environment and uses Django's username and password login, for staff users only. Clerk-created users have no password and can't log in there. The admin can't edit `balance` or a transaction's transfer fields. For transactions, the bulk "delete selected" action is removed and deletes go through `delete()` one row at a time, so balances stay right. `TODO: confirm` whether the admin should be reachable on the public production host, or limited by IP, or turned off.
+`/admin/` uses Django's username and password login, for staff users only, onto every user's data. It is mounted only when `ADMIN_ENABLED` is on: by default with `DEBUG=True`, off in production (`render.yaml` and `docker-compose.prod.yml` set `False`). Turn it on only while you need it, ideally with `/admin/` limited by IP at the platform edge. Off, `/admin/` is a plain 404.
+
+The login locks a username after `ADMIN_LOGIN_MAX_FAILURES` (default 5) failed passwords for `ADMIN_LOGIN_LOCKOUT_SECONDS` (default 900), even if the next password is right (`accounts/backends.py`). The count is keyed on the username, since the client IP behind the proxy can't be trusted, and lives in the per-process cache, so with N workers a guesser gets up to N times the limit. Clerk-created users have no password and can't log in there. The admin can't edit `balance` or a transaction's transfer fields. For transactions, the bulk "delete selected" action is removed and deletes go through `delete()` one row at a time, so balances stay right.
 
 ## Known risks
 Found while writing these docs; each was reproduced against the running API. Fixes are tracked in [known issues](../known-issues.md).

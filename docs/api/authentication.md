@@ -68,7 +68,7 @@ The API never returns `403` for a missing or bad token; it returns `401` so clie
 There are **no roles or permissions** in the API. Every authenticated user can do everything, but only to **their own data**:
 
 - Every list and detail query is filtered to the caller's rows (`get_queryset()` in each viewset). Another user's object returns **`404`**, the same as one that doesn't exist, so the API never confirms that an ID exists.
-- Writes that refer to an account or security check that it belongs to the caller. Depending on the endpoint, a foreign ID gets one of these `400` messages: `Account not found.`, `You do not have permission to access this account.`, `Security not found.`, or the same `Invalid pk "…" - object does not exist.` as an unknown ID. Exact messages are in the [reference](README.md#endpoint-index).
+- Writes that refer to an account, security or fund look the ID up among the caller's own rows only. A foreign ID gets the same `400 Invalid pk "…" - object does not exist.` as an unknown one, so a write never confirms that another user's ID exists.
 - A transaction's `reconciliation_session` is read-only, so it can't point at another user's session.
 
-The **Django admin** (`/admin/`) is separate. It uses Django's own username and password login with a session cookie, for users with `is_staff`, which you create with `createsuperuser`. Users created from Clerk tokens have no password and can't sign in there.
+The **Django admin** (`/admin/`) is separate. It uses Django's own username and password login with a session cookie, for users with `is_staff`, which you create with `createsuperuser`. Users created from Clerk tokens have no password and can't sign in there. Production serves it only with `ADMIN_ENABLED=True` (see [security](security.md#django-admin)).

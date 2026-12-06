@@ -23,7 +23,7 @@ Run from `backend/` (in production, as a one-off job in the container: `python m
 | `verify_balances` | checks every account's stored `balance` against `opening_balance` + its transactions; exits `1` and lists any drift |
 | `verify_balances --fix` | also rewrites drifted balances, under row locks |
 | `verify_balances --user <clerk-user-id>` | limit to one user (the `username`, which is the Clerk user ID) |
-| `createsuperuser` | a staff login for `/admin/` |
+| `createsuperuser` | a staff login for `/admin/` (served only with `ADMIN_ENABLED=True`) |
 
 Drift should be impossible through the API; it can only come from raw SQL, a data migration or a partial restore. `TODO: confirm` whether `verify_balances` is scheduled anywhere. Nothing in the repository schedules it.
 

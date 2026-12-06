@@ -8,7 +8,7 @@ Read this before changing anything in `backend/`. The endpoint-by-endpoint contr
 - UUID primary keys. Money is `DecimalField(12, 2)` and is serialized as a decimal **string** (`"1234.56"`).
 - Every viewset's `get_queryset()` filters by `request.user` (directly or through `account__user`). That is what makes detail routes owner-only. Serializers also check ownership on writes (`validate_account`, `OwnedAccountField`).
 - Global `IsAuthenticated`: unauthenticated requests get **401** with `WWW-Authenticate: Bearer`.
-- List endpoints return plain JSON arrays. The exception is `GET /api/transactions/?limit=`, which returns a page plus base-currency totals for every matching row (`TransactionPagination` in `transactions/views.py`).
+- List endpoints return plain JSON arrays of up to 1,000 rows; a longer unpaged list is refused with code `page_required`. With `?limit=` (up to 200) and `?offset=` any list returns a page, ordered with the primary key as the last tie-breaker (`config/pagination.py`). `GET /api/transactions/?limit=` also adds base-currency totals for every matching row (`TransactionPagination` in `transactions/views.py`), unless `totals=false`.
 - Business errors raise `ValidationError` (400) with a readable `detail` or field message. The client shows these as-is. Raise `ValidationError({'detail': '…'})` from views, not a bare string, which DRF renders as a list.
 - List filters that take a UUID or date are parsed with `uuid_param` / `date_param` (`accounts/query_params.py`), so a malformed value is a 400 naming the parameter instead of a 500 from the queryset.
 - Comments explain the "why" (security, ledger invariants). Keep that style.
@@ -63,4 +63,4 @@ Read this before changing anything in `backend/`. The endpoint-by-endpoint contr
 - A closed session is read-only: closing, editing or deleting it returns 400. An open session can be edited or deleted (discarded).
 
 ## Endpoints
-The full API reference (every endpoint, its fields, examples and errors) is in [api](api/README.md#endpoint-index). In short: everything is under `/api/`, needs a Bearer token except `health/`, returns plain arrays (only the transaction list pages, and only when asked with `limit`), and `investment-transactions/` has no update.
+The full API reference (every endpoint, its fields, examples and errors) is in [api](api/README.md#endpoint-index). In short: everything is under `/api/`, needs a Bearer token except `health/`, returns plain arrays of up to 1,000 rows (every list pages when asked with `limit`), and `investment-transactions/` has no update.

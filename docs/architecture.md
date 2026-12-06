@@ -42,7 +42,7 @@ Each app has its own `urls.py` with a DRF `DefaultRouter`, mounted under `api/`.
 | `lib/money.ts`, `lib/ledger.ts`, `lib/valuation.ts` | exact money math, cashflow/classification helpers, offline valuation rules |
 | `lib/design.ts` | presentation helpers: colours, icons, labels, keyword account-type guess |
 | `lib/quick-log-parser.tsx` | `parseQuickLog()` for one-line entry |
-| `proxy.ts` | Next 16's middleware file; runs Clerk middleware in API mode only |
+| `proxy.ts` | Next 16's middleware file; runs Clerk middleware in API mode only, and sets the per-request nonce Content-Security-Policy in both modes |
 
 ## Infrastructure
 - API: Docker image from `backend/Dockerfile`, deployed to Render (`render.yaml`).

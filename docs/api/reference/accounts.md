@@ -169,7 +169,6 @@ curl -s -X POST "$API/valuations/" -H "Authorization: Bearer $TOKEN" -H "Content
 |---|---|---|
 | 400 | `{"date": ["Condo Unit already has a value for 2026-11-30."]}` | duplicate date |
 | 400 | `{"account": ["Everyday Savings is valued from its ledger, not by hand."]}` | not a manual account |
-| 400 | `{"account": ["Account not found."]}` | another user's account |
-| 400 | `{"account": ["Invalid pk \"…\" - object does not exist."]}` | unknown account |
+| 400 | `{"account": ["Invalid pk \"…\" - object does not exist."]}` | unknown account, or another user's |
 | 404 | `{"detail": "No ValuationEntry matches the given query."}` | unknown or foreign valuation ID |
 | 400 | `{"account": ["'abc' is not a valid ID."]}` | malformed `?account=` value |

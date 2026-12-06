@@ -55,6 +55,9 @@ Read by `backend/config/settings.py` from the process environment, then from `ba
 | `DEBUG` | development mode; `true`, `1` or `t` (any case) turns it on | no | `False` | `True` locally only |
 | `ALLOWED_HOSTS` | comma-separated host names the API answers to; on Render, `RENDER_EXTERNAL_HOSTNAME` is added automatically | **when `DEBUG=False`** | empty | `api.example.com` |
 | `LOG_LEVEL` | root log level | no | `INFO` | `WARNING` |
+| `ADMIN_ENABLED` | serve the Django admin at `/admin/` | no | `True` when `DEBUG` is on, else `False` | `True` only while needed |
+| `ADMIN_LOGIN_MAX_FAILURES` | failed admin passwords before a username is locked | no | `5` | `5` |
+| `ADMIN_LOGIN_LOCKOUT_SECONDS` | how long that lock lasts | no | `900` | `900` |
 | `CORS_ALLOW_ALL_ORIGINS` | allow browser calls from any origin | no; refused when `DEBUG=False` | `False` | `True` locally |
 | `CORS_ALLOWED_ORIGINS` | comma-separated origins allowed to call the API from a browser | in production, yes (the web app's origin) | empty | `https://app.example.com` |
 | `CSRF_TRUSTED_ORIGINS` | origins trusted for the Django admin's login form behind HTTPS; on Render, `RENDER_EXTERNAL_URL` is added automatically | only for the admin | empty | `https://api.example.com` |

@@ -38,6 +38,7 @@ Free tier: the service sleeps after 15 minutes idle; the first request after tha
 | `CLERK_ISSUER` | `https://<clerk-frontend-api>` |
 | `CLERK_AUTHORIZED_PARTIES` | the web app's origin |
 | `LOG_LEVEL` | `INFO` |
+| `ADMIN_ENABLED` | `False`; set `True` only while you need `/admin/` |
 | `PORT` | `8000` |
 
 With `DEBUG=False`, settings refuse to boot if `ALLOWED_HOSTS` or `CLERK_JWKS_URL` is missing. CI's `check --deploy` checks the hardening.
