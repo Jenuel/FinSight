@@ -14,6 +14,7 @@ import calendar
 from bisect import bisect_right
 from collections import defaultdict
 from datetime import date, timedelta
+from itertools import islice
 
 from django.utils import timezone
 from decimal import Decimal
@@ -154,33 +155,54 @@ class Valuer:
         return min(candidates) if candidates else None
 
 
-def period_ends(start, end, interval):
-    """Dates to sample: the end of each period from start to end, with `end` itself last."""
-    points = []
+def _plus_days(day, days):
+    """`day` + `days`, or None past date.max (9999-12-31), which is past any `end` too."""
+    try:
+        return day + timedelta(days=days)
+    except OverflowError:
+        return None
+
+
+def iter_period_ends(start, end, interval):
+    """
+    Lazily, the dates to sample: the end of each period from start to end,
+    with `end` itself last.
+
+    A generator so a caller can stop after MAX_POINTS + 1 dates: `from` and
+    `to` are any dates the client sends, and building the whole list first
+    let one request with a daily interval over years 1 to 9999 allocate
+    3.6 million dates before the point cap rejected it.
+    """
     if interval == 'day':
         current = start
-        while current <= end:
-            points.append(current)
-            current += timedelta(days=1)
+        while current is not None and current <= end:
+            yield current
+            current = _plus_days(current, 1)
     elif interval == 'week':
         # Sundays, then `end`.
-        current = start + timedelta(days=(6 - start.weekday()))
-        while current < end:
-            points.append(current)
-            current += timedelta(days=7)
-        points.append(end)
+        current = _plus_days(start, 6 - start.weekday())
+        while current is not None and current < end:
+            yield current
+            current = _plus_days(current, 7)
+        yield end
     else:  # month
         year, month = start.year, start.month
         while True:
+            # December 9999 ends on date.max, which is >= any end, so the
+            # year never runs past 9999.
             last = date(year, month, calendar.monthrange(year, month)[1])
             if last >= end:
                 break
-            points.append(last)
+            yield last
             month += 1
             if month == 13:
                 year, month = year + 1, 1
-        points.append(end)
-    return points
+        yield end
+
+
+def period_ends(start, end, interval):
+    """Every date iter_period_ends() yields, as a list."""
+    return list(iter_period_ends(start, end, interval))
 
 
 def net_worth_series(user, start=None, end=None, interval='month'):
@@ -192,9 +214,13 @@ def net_worth_series(user, start=None, end=None, interval='month'):
     if start > end:
         raise ValueError('`from` must be on or before `to`.')
 
-    dates = period_ends(start, end, interval)
+    # Take one more than the cap: if it is there, the range is too long, and
+    # nothing beyond it is ever computed.
+    dates = list(islice(iter_period_ends(start, end, interval), MAX_POINTS + 1))
     if len(dates) > MAX_POINTS:
-        raise ValueError(f'That range has {len(dates)} points; use a wider interval (max {MAX_POINTS}).')
+        raise ValueError(
+            f'That range has more than {MAX_POINTS} points; use a wider interval or a shorter range.'
+        )
 
     points = []
     missing_first = {}
