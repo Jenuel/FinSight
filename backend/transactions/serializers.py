@@ -1,5 +1,6 @@
 from rest_framework import serializers
 from .models import Transaction
+from accounts.fields import OwnedAccountField
 from accounts.models import Account
 from funds.serializers import FundSlimSerializer, OwnedFundField
 from funds.services import FundPlan, live_allocations
@@ -41,6 +42,9 @@ def fund_plan_from(validated_data):
 
 
 class TransactionSerializer(serializers.ModelSerializer):
+    # Scoped to the caller's accounts, so posting into another user's account
+    # fails like an unknown id (the viewset's get_queryset() scopes reads).
+    account = OwnedAccountField()
     account_details = AccountMinimalSerializer(source='account', read_only=True)
     # Which fund pays (a withdrawal) or receives (a deposit), on an account
     # that uses funds. null means Unassigned. Left out: a new transaction uses
@@ -145,13 +149,3 @@ class TransactionSerializer(serializers.ModelSerializer):
                 {'account': f'{account.name} is not a cash account; it is valued {account.valuation_mode}, not by transactions.'}
             )
         return attrs
-
-    def validate_account(self, value):
-        # Prevents posting a transaction into someone else's account. The viewset's
-        # get_queryset() scopes reads; this scopes writes.
-        request = self.context.get('request')
-        if not request or not request.user.is_authenticated:
-            raise serializers.ValidationError("Authentication is required.")
-        if value.user != request.user:
-            raise serializers.ValidationError("You do not have permission to access this account.")
-        return value

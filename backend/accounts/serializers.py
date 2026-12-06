@@ -6,7 +6,7 @@ from rest_framework import serializers
 from django.contrib.auth.models import User
 
 from fx.services import MissingRateError
-from .fields import CurrencyCodeField
+from .fields import CurrencyCodeField, OwnedAccountField
 from .models import Account, ValuationEntry
 
 
@@ -189,6 +189,9 @@ class AccountSerializer(serializers.ModelSerializer):
 
 
 class ValuationEntrySerializer(serializers.ModelSerializer):
+    # Scoped to the caller's accounts: another user's id reads as missing.
+    account = OwnedAccountField()
+
     class Meta:
         model = ValuationEntry
         fields = ['id', 'account', 'date', 'value', 'note', 'created_at']
@@ -196,9 +199,6 @@ class ValuationEntrySerializer(serializers.ModelSerializer):
         validators = []
 
     def validate_account(self, value):
-        request = self.context.get('request')
-        if not request or value.user != request.user:
-            raise serializers.ValidationError('Account not found.')
         if value.valuation_mode != 'manual':
             raise serializers.ValidationError(
                 f'{value.name} is valued from its {value.valuation_mode}, not by hand.'

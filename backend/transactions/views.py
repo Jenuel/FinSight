@@ -8,7 +8,7 @@ from rest_framework import viewsets, status, serializers
 from rest_framework.exceptions import ValidationError, NotFound
 from rest_framework.pagination import LimitOffsetPagination
 from rest_framework.response import Response
-from accounts.models import Account
+from accounts.fields import OwnedAccountField
 from accounts.query_params import date_param, uuid_param
 from funds.idempotency import run_once
 from funds.serializers import OwnedFundField
@@ -186,8 +186,9 @@ class TransactionViewSet(viewsets.ModelViewSet):
 
 
 class TransferSerializer(serializers.Serializer):
-    from_account = serializers.PrimaryKeyRelatedField(queryset=Account.objects.all())
-    to_account = serializers.PrimaryKeyRelatedField(queryset=Account.objects.all())
+    # Scoped to the caller's accounts: another user's id reads as missing.
+    from_account = OwnedAccountField()
+    to_account = OwnedAccountField()
     amount = serializers.DecimalField(max_digits=12, decimal_places=2)
     to_amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
     fee = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
@@ -198,19 +199,16 @@ class TransferSerializer(serializers.Serializer):
     from_fund = OwnedFundField(required=False, allow_null=True, default=None)
     to_fund = OwnedFundField(required=False, allow_null=True, default=None)
 
-    def _owned(self, value):
-        if value.user != self.context['request'].user:
-            # Same message as a missing id: don't confirm another user's account exists.
-            raise serializers.ValidationError('Account not found.')
+    def _cash(self, value):
         if value.valuation_mode != 'ledger':
             raise serializers.ValidationError(f'{value.name} is not a cash account.')
         return value
 
     def validate_from_account(self, value):
-        return self._owned(value)
+        return self._cash(value)
 
     def validate_to_account(self, value):
-        return self._owned(value)
+        return self._cash(value)
 
 
 class TransferViewSet(viewsets.ViewSet):

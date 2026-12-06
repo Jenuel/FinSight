@@ -1,15 +1,8 @@
 from rest_framework import serializers
 
-from accounts.models import Account
+from accounts.fields import OwnedAccountField
 from .models import Fund, FundAllocation
 from .services import UNASSIGNED
-
-
-class OwnedAccountField(serializers.PrimaryKeyRelatedField):
-    """An account id, scoped to the requesting user: another user's id reads as missing."""
-
-    def get_queryset(self):
-        return Account.objects.filter(user=self.context['request'].user)
 
 
 class OwnedFundField(serializers.PrimaryKeyRelatedField):
