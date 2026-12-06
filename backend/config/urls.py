@@ -20,7 +20,7 @@ from django.contrib import admin
 from django.urls import path, include
 from django.db import connection
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
@@ -29,6 +29,10 @@ logger = logging.getLogger(__name__)
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
+# Not throttled: the platform probes it every few seconds from one address,
+# and a 429 here would read as "unhealthy" and get the instance restarted.
+# It runs one `SELECT 1` and returns a fixed body, so it is cheap to serve.
+@throttle_classes([])
 def health_check(request):
     """
     Liveness + readiness probe for the platform's health check.

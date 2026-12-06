@@ -59,6 +59,6 @@ Nothing in the repository sets up metrics, tracing, error tracking (such as Sent
 - **Stateless processes.** No sessions, uploads or local files are used by the API. The Clerk key cache is per worker and rebuilds itself. Instances can be added freely; migrations must stay a separate step.
 - **Workers.** 3 synchronous gunicorn workers with a 60 s timeout. There are no async views.
 - **Per-request cost.** List endpoints return everything; only the transaction list can be paged. Accounts, net worth and holdings load the user's whole ledger (`Valuer`, `RateBook`) on every request. The web app still loads the full transaction history once (for the dashboard, analytics, reconciliation and export). After each change it re-fetches only the lists the change affects. That suits personal-scale data but grows linearly with history ([known issues](../known-issues.md)).
-- **Net worth** is capped at 400 points per request to bound CPU.
+- **Net worth** is capped at 400 points per request to bound CPU. The dates are generated lazily and stop at 401, so the cap holds before any work is done. Net worth and holdings are also rate-limited to 60 requests a minute per user ([security](security.md#rate-limiting)).
 - **Concurrency.** Balance updates lock the affected account rows (`SELECT … FOR UPDATE`) inside a transaction, so concurrent writes to one account serialise rather than lose updates. The oversell check on sells runs without a lock.
 - **Free tier.** The Render free plan sleeps after 15 idle minutes; the first request afterwards takes about 50 s.

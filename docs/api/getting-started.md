@@ -61,6 +61,7 @@ Read by `backend/config/settings.py` from the process environment, then from `ba
 | `CLERK_JWKS_URL` | Clerk key set used to verify tokens | **when `DEBUG=False`**; without it every authenticated request fails | empty | `https://your-app.clerk.accounts.dev/.well-known/jwks.json` |
 | `CLERK_ISSUER` | expected `iss` claim; when empty, the issuer isn't checked | **when `DEBUG=False`**; the app refuses to start without it | empty | `https://your-app.clerk.accounts.dev` |
 | `CLERK_AUTHORIZED_PARTIES` | comma-separated allowed `azp` origins; a token without `azp` is rejected; when empty, `azp` isn't checked | **when `DEBUG=False`**; the app refuses to start without it | empty | `https://app.example.com` |
+| `THROTTLE_ANON_RATE`, `THROTTLE_USER_RATE`, `THROTTLE_REPORTS_RATE` | request limits ([security](security.md#rate-limiting)) | no | `60/min`, `600/min`, `60/min` | `120/min` |
 | `DATABASE_URL` | database connection URL; wins over `DB_*` | in production, yes | — (falls back to `DB_*`, then SQLite) | `postgresql://USER:PASSWORD@HOST:5432/postgres?sslmode=require` |
 | `DB_HOST` | Postgres host; when set (and `DATABASE_URL` isn't), Postgres is built from the `DB_*` vars | no | — | `db.example.com` |
 | `DB_NAME` | Postgres database | no | `postgres` | `postgres` |

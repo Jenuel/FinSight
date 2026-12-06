@@ -250,6 +250,22 @@ REST_FRAMEWORK = {
     # Maps fund rule errors raised inside the ledger to 400 responses with a
     # stable `code` (see config/exception_handler.py).
     'EXCEPTION_HANDLER': 'config.exception_handler.exception_handler',
+    # Sign-up is open, so "authenticated" means "anyone": without a limit one
+    # script could pin the three gunicorn workers on expensive requests or
+    # create records without end. `reports` covers net-worth and holdings,
+    # which value the user's whole ledger on every call (config/throttles.py).
+    # The counters live in the default cache, which is per process: with N
+    # workers the effective limit is up to N times these rates. That still
+    # bounds abuse; use a shared cache (Redis) if exact limits matter.
+    'DEFAULT_THROTTLE_CLASSES': [
+        'rest_framework.throttling.AnonRateThrottle',
+        'rest_framework.throttling.UserRateThrottle',
+    ],
+    'DEFAULT_THROTTLE_RATES': {
+        'anon': os.getenv('THROTTLE_ANON_RATE', '60/min'),
+        'user': os.getenv('THROTTLE_USER_RATE', '600/min'),
+        'reports': os.getenv('THROTTLE_REPORTS_RATE', '60/min'),
+    },
 }
 
 # Production hardening. A misconfigured production deploy should refuse to boot

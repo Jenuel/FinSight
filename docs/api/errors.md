@@ -44,7 +44,9 @@ Messages are written for end users ("Condo Unit is not a cash account."), and th
 | `500 Internal Server Error` | unhandled error | HTML (`Server Error (500)` in production) | report it; safe to retry reads |
 | `503 Service Unavailable` | health check only: database unreachable | `{"status": "unhealthy"}` | the platform should restart or replace the instance |
 
-The API does not return `403` for authentication problems, `409` for conflicts (duplicates are `400` on a field such as `date` or `symbol`), or `429` (there's no rate limiting).
+A request over a rate limit gets `429 Too Many Requests` with a `Retry-After` header (seconds) and `{"detail": "Request was throttled. Expected available in N seconds."}`; wait that long and retry ([limits](security.md#rate-limiting)).
+
+The API does not return `403` for authentication problems, or `409` for conflicts (duplicates are `400` on a field such as `date` or `symbol`).
 
 ## Common messages
 | Status | Message | Raised by |

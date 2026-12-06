@@ -16,7 +16,15 @@ Read this before changing auth, settings, serializers or anything that crosses u
 - Free text (`description`, `note`, `category`, `name`) is stored as sent and returned as JSON. Escaping it when rendering is the client's job (React does this by default).
 
 ## Rate limiting
-None. DRF throttling isn't configured, and nothing limits request rates or body sizes beyond Django's defaults (2.5 MB in memory for non-file bodies). An authenticated user can make unlimited requests, including the expensive `net-worth` and `holdings`. `TODO: confirm` whether throttling (for example DRF's `UserRateThrottle`) or a limit at the platform edge is wanted.
+DRF throttling is on (`REST_FRAMEWORK` in `backend/config/settings.py`). Over the limit, a request gets `429 Too Many Requests` with a `Retry-After` header.
+
+| Scope | Applies to | Default | Env var |
+|---|---|---|---|
+| `anon` | requests without a valid token, per IP | 60/min | `THROTTLE_ANON_RATE` |
+| `user` | every authenticated request, per user | 600/min | `THROTTLE_USER_RATE` |
+| `reports` | `net-worth` and `holdings`, per user, on top of `user` | 60/min | `THROTTLE_REPORTS_RATE` |
+
+`/api/health/` is exempt, so platform probes never get a `429`. Counters live in Django's default cache, which is per process, so with three gunicorn workers the effective limit is up to three times these rates. Use a shared cache such as Redis if exact limits matter. Body sizes are limited only by Django's default (2.5 MB in memory for non-file bodies).
 
 ## Secrets
 - `SECRET_KEY` has no fallback: the app refuses to start without it, because the old hard-coded default is public in git history. Render generates it (`generateValue: true`).
@@ -39,5 +47,4 @@ Found while writing these docs; each was reproduced against the running API. Fix
 | Risk | Impact | Where |
 |---|---|---|
 | Clients can set `is_backdated` on any of their transactions | A client can hide its own rows from a reconciliation's expected balance (by design: it is the user's statement about the row) | `TransactionSerializer` |
-| No rate limiting | Resource exhaustion by an authenticated user | settings |
 | No audit log | Changes can't be traced after the fact | — |

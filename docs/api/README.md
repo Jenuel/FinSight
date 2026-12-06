@@ -94,7 +94,7 @@ Every `TODO: confirm` in these docs, for the team to settle:
 
 1. **Server "today" is UTC.** Should defaults and the reconciliation close date use `Asia/Manila`? ([Conventions](#conventions))
 2. **Versioning.** Is a versioning and deprecation policy needed for outside consumers? ([above](#versioning-and-changelog-policy))
-3. **Rate limiting.** No throttling is configured. Is it needed? ([security](security.md#rate-limiting))
+3. **Rate limits.** Throttling is on with default rates (60/min anonymous, 600/min per user, 60/min for reports). Are those right for real use? ([security](security.md#rate-limiting))
 4. **`initial_balance` size.** It accepts 14 digits, but a ledger account's balance column holds 12. What happens on PostgreSQL when the value is over 9,999,999,999.99 (probably a `500`)? ([accounts](reference/accounts.md#create-an-account))
 5. **Negative valuations** are accepted. Are they intended, for example for an asset worth less than its loan? ([accounts](reference/accounts.md#valuations))
 6. **Exchange matching.** A security's `exchange` is case-sensitive in the duplicate check (`NYSEARCA` and `nysearca` are different). Intended? ([investments](reference/investments.md#securities))
