@@ -38,7 +38,7 @@ import {
 } from '../reconciliation';
 import * as localFunds from './local-funds';
 import { FundStore, syncTransaction, txSigned, unlinkTransaction } from './local-funds';
-import { cashflowInBase, classificationFor, isCashflow, isOrphanedTradeLeg, valuationModeFor } from '../ledger';
+import { cashflowInBase, classificationFor, isCashflow, isOrphanedTradeLeg, isOrphanedTransferLeg, valuationModeFor } from '../ledger';
 import { fromCents, sumMoney, toCents, todayIso } from '../money';
 import { holdingsAsOf, netWorthSeries, positionsAsOf, withDerivedValues } from '../valuation';
 
@@ -457,15 +457,24 @@ export class LocalStorageService implements DataService {
 
     async deleteAccount(id: string): Promise<void> {
         const state = getStorageDataSync();
-        // Fund history can't be deleted with its account (FundAllocation PROTECTs it on the server).
-        if (state.fundAllocations.some((r) => r.accountId === id)) {
-            throw new Error("This account has fund history, so it can't be deleted.");
+        const deleted = state.accounts.find((a) => a.id === id);
+        // Transfers with this account: the other side stays on its account
+        // (the money really moved), as a one-sided transfer that can be
+        // deleted on its own. Say which account it was, as the server does.
+        const groups = new Set(
+            state.transactions
+                .filter((t) => t.accountId === id && t.transferGroup && t.transferRole !== 'trade')
+                .map((t) => t.transferGroup),
+        );
+        for (const t of state.transactions) {
+            if (t.accountId !== id && t.transferGroup && groups.has(t.transferGroup)) {
+                t.description = `${t.description || 'Transfer'} (${deleted?.name ?? 'a deleted account'}, account deleted)`;
+            }
         }
         // An investment account's trades go, but their cash legs stay on the
         // cash accounts that paid or received the money, as on the server:
         // the money really moved. Each leg's description says what it was,
         // since the trade that explained it is going.
-        const deleted = state.accounts.find((a) => a.id === id);
         for (const trade of state.investmentTransactions.filter((t) => t.accountId === id && t.cashTransactionId)) {
             const leg = state.transactions.find((t) => t.id === trade.cashTransactionId);
             const symbol = state.securities.find((s) => s.id === trade.securityId)?.symbol ?? '?';
@@ -475,7 +484,10 @@ export class LocalStorageService implements DataService {
                 : `${trade.kind === 'buy' ? 'Buy' : 'Sell'} ${trade.quantity} ${symbol} at ${trade.price}`;
             leg.description = `${what} in ${deleted?.name ?? 'a deleted account'} (account deleted)`;
         }
+        // The fund history explains this account's pockets only: it goes with
+        // the account, like its transactions (ACC-07).
         state.funds = state.funds.filter((f) => f.accountId !== id);
+        state.fundAllocations = state.fundAllocations.filter((r) => r.accountId !== id);
         state.accounts = state.accounts.filter(a => a.id !== id);
         state.transactions = state.transactions.filter(t => t.accountId !== id);
         state.valuations = state.valuations.filter(v => v.accountId !== id);
@@ -543,15 +555,19 @@ export class LocalStorageService implements DataService {
         const state = getStorageDataSync();
         const transaction = state.transactions.find(t => t.id === id);
         if (!transaction) return;
-        // A trade's cash leg normally goes with its trade, but a leg whose trade
-        // is gone has nothing left to delete it through (same rule as the API).
-        if (transaction.transferRole && !isOrphanedTradeLeg(transaction, state.investmentTransactions)) {
+        // A trade's cash leg normally goes with its trade, and a transfer side
+        // with its transfer. A leg whose trade or other account is gone has
+        // nothing left to delete it through (same rule as the API).
+        const orphan = isOrphanedTradeLeg(transaction, state.investmentTransactions)
+            || isOrphanedTransferLeg(transaction, state.transactions);
+        if (transaction.transferRole && !orphan) {
             throw new Error('This row is one side of a transfer or trade. Delete the whole transfer instead.');
         }
         refuseInClosedPeriod(state, transaction.accountId, transaction.date);
         state.transactions = state.transactions.filter(t => t.id !== id);
         applyToBalance(state, transaction.accountId, transaction.type, transaction.amount, -1);
-        syncTransaction(state, transaction, transaction.accountId, txSigned(transaction), 0, undefined, true);
+        // Undoing part of a trade or transfer is never refused for funds (allowShort).
+        syncTransaction(state, transaction, transaction.accountId, txSigned(transaction), 0, undefined, true, orphan);
         unlinkTransaction(state, transaction.id);
         saveStorageDataSync(state);
     }

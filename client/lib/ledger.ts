@@ -60,6 +60,16 @@ export function isTransferLeg(txn: Transaction): boolean {
 }
 
 /**
+ * A transfer row with no side left on another account: that account was
+ * deleted. It stays a transfer (not income or spending) and, as the API
+ * allows, can be deleted on its own.
+ */
+export function isOrphanedTransferLeg(txn: Transaction, transactions: Transaction[]): boolean {
+    return isTransferLeg(txn) && Boolean(txn.transferGroup)
+        && !transactions.some((t) => t.transferGroup === txn.transferGroup && t.accountId !== txn.accountId);
+}
+
+/**
  * Transactions with `amount` replaced by the base-currency (PHP) amount, for
  * totals across accounts. Rows with no FX rate for their date are dropped
  * (and counted, so the UI can say so).

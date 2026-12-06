@@ -1,4 +1,7 @@
-"""Entries are dated when they happen: no future dates."""
+"""
+Entries are dated when they happen (no future dates), and the other side of
+a transfer survives its account's deletion as a row the person can remove.
+"""
 from datetime import date, timedelta
 from decimal import Decimal as D
 from unittest import mock
@@ -84,3 +87,62 @@ class FutureDateTests(APITestCase):
         }, format='json')
         self.assertEqual(r.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('period_end', r.data)
+
+
+class OrphanedTransferTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='u', password='p')
+        self.client.force_authenticate(user=self.user)
+        self.bank = Account.objects.create(user=self.user, name='BPI', account_type='savings',
+                                           balance=D('10000.00'), opening_balance=D('10000.00'))
+        self.gcash = Account.objects.create(user=self.user, name='GCash', account_type='ewallet')
+        r = self.client.post(reverse('transfer-list'), {
+            'from_account': str(self.bank.pk), 'to_account': str(self.gcash.pk),
+            'amount': '600.00', 'fee': '15.00', 'date': date(2026, 1, 10).isoformat(), 'description': 'Top up',
+        }, format='json')
+        self.assertEqual(r.status_code, status.HTTP_201_CREATED, r.data)
+        self.group = r.data['transfer_group']
+
+    def balance(self):
+        self.bank.refresh_from_db()
+        return self.bank.balance
+
+    def test_deleting_one_side_leaves_the_other_as_a_deletable_transfer(self):
+        self.assertEqual(self.client.delete(reverse('account-detail', args=[self.gcash.pk])).status_code, 204)
+        # The money left BPI, so BPI keeps the rows and its balance.
+        self.assertEqual(self.balance(), D('9385.00'))
+        out = Transaction.objects.get(transfer_role='out')
+        self.assertEqual(out.description, 'Top up (GCash, account deleted)')
+        self.assertTrue(out.is_orphaned_transfer_leg)
+        self.assertFalse(out.is_cashflow)
+        # Editing a side is still refused; deleting it on its own is allowed.
+        url = reverse('transaction-detail', args=[out.pk])
+        self.assertEqual(self.client.patch(url, {'amount': '1.00'}, format='json').status_code, 400)
+        self.assertEqual(self.client.delete(url).status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(self.balance(), D('9985.00'))
+
+    def test_deleting_a_one_sided_transfer_is_not_refused_for_funds(self):
+        # GCash -> BPI: BPI's side is income. Allocate all of BPI to a fund,
+        # so taking the income back leaves Unassigned short.
+        from funds.services import create_fund
+        back = self.client.post(reverse('transfer-list'), {
+            'from_account': str(self.gcash.pk), 'to_account': str(self.bank.pk), 'amount': '200.00', 'date': '2026-01-11',
+        }, format='json')
+        self.assertEqual(back.status_code, status.HTTP_201_CREATED, back.data)
+        create_fund(account=self.bank, name='Rent', color='green', starting_amount=self.balance())
+        self.client.delete(reverse('account-detail', args=[self.gcash.pk]))
+        leg = Transaction.objects.get(transfer_role='in', account=self.bank)
+        r = self.client.delete(reverse('transaction-detail', args=[leg.pk]))
+        self.assertEqual(r.status_code, status.HTTP_204_NO_CONTENT, getattr(r, 'data', None))
+        self.assertEqual(self.balance(), D('9385.00'))
+
+    def test_a_live_transfer_side_still_cannot_be_deleted_alone(self):
+        out = Transaction.objects.get(transfer_role='out')
+        self.assertFalse(out.is_orphaned_transfer_leg)
+        self.assertEqual(self.client.delete(reverse('transaction-detail', args=[out.pk])).status_code, 400)
+
+    def test_the_transfer_endpoint_removes_what_is_left(self):
+        self.client.delete(reverse('account-detail', args=[self.gcash.pk]))
+        r = self.client.delete(reverse('transfer-detail', args=[self.group]))
+        self.assertEqual(r.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(self.balance(), D('10000.00'))

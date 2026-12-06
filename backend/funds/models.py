@@ -105,6 +105,21 @@ class FundAllocationQuerySet(models.QuerySet):
     def bulk_update(self, objs, fields, *args, **kwargs):
         raise AppendOnlyError('Fund allocations are append-only. Write a correction row instead.')
 
+    def purge_account_history(self, account):
+        """
+        Remove every allocation of `account`, for Account.delete() only.
+
+        Append-only protects the history of an account that still exists: its
+        rows explain its pockets. When the account itself is deleted (with the
+        transactions those rows explain), the history goes with it, as ACC-07
+        promises. Without this, any fund ever started (even an archived one
+        that held nothing) made the account impossible to delete.
+
+        One raw DELETE: the Collector would refuse on the PROTECT links
+        (`reverses`, `fund`), which all point inside the set being removed.
+        """
+        return self.filter(account=account)._raw_delete(self.db)
+
 
 class FundAllocation(models.Model):
     """
@@ -131,7 +146,8 @@ class FundAllocation(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     # PROTECT: an account or fund with fund history can't be hard-deleted, so
-    # the history can't vanish while the pockets it explains remain.
+    # the history can't vanish while the pockets it explains remain. Deleting
+    # the whole account removes it first (purge_account_history).
     account = models.ForeignKey(Account, on_delete=models.PROTECT, related_name='fund_allocations')
     fund = models.ForeignKey(
         Fund, on_delete=models.PROTECT, null=True, blank=True, related_name='allocations',

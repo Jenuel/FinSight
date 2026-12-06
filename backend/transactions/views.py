@@ -175,13 +175,17 @@ class TransactionViewSet(viewsets.ModelViewSet):
         }
 
     def perform_destroy(self, instance):
-        if instance.transfer_role and not instance.is_orphaned_trade_leg:
+        if instance.transfer_role and not (instance.is_orphaned_trade_leg or instance.is_orphaned_transfer_leg):
             # A dict, not a bare string: DRF renders a bare string as a list
             # (`["..."]`), and every other error in the API is `{"detail": ...}`.
             raise ValidationError({
                 'detail': 'This row is one side of a transfer or investment trade. Delete it through '
                 '/api/transfers/ or /api/investment-transactions/ so every side goes together.'
             })
+        if instance.transfer_role:
+            # An orphaned leg: removing it undoes something recorded, as
+            # deleting a whole transfer or trade does, so funds never refuse it.
+            instance.allow_unassigned_short = True
         deleted, _ = instance.delete()
         if not deleted:
             # Another request (a second tab, a retried DELETE) removed it

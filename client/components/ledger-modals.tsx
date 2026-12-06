@@ -5,7 +5,7 @@ import { useFinance } from '@/lib/context';
 import { Account, DEFAULT_CATEGORIES, Transaction, TransactionType } from '@/lib/types';
 import { parseQuickLog } from '@/lib/quick-log-parser';
 import { currencySymbol, formatMoney, subMoney, todayIso } from '@/lib/money';
-import { isLedgerAccount, isOrphanedTradeLeg } from '@/lib/ledger';
+import { isLedgerAccount, isOrphanedTradeLeg, isOrphanedTransferLeg } from '@/lib/ledger';
 import { amountInWords, categoryColor, categoryName, dayLabel, slipSerial, TabId } from '@/lib/design';
 import { CloseButton, ModalShell, Sheet } from '@/components/ui/modal';
 import { PathIcon, useAction, useConfirm, useToast } from '@/components/ui/bits';
@@ -242,10 +242,15 @@ export function LedgerModalsProvider({ children, onGoTo }: { children: React.Rea
         if (txn.transferGroup && txn.transferRole && txn.transferRole !== 'trade') {
             const group = txn.transferGroup;
             const n = state.transactions.filter((t) => t.transferGroup === group).length;
+            // The other account was deleted: only this account changes.
+            const oneSided = isOrphanedTransferLeg(txn, state.transactions);
+            const here = state.accounts.find((a) => a.id === txn.accountId)?.name ?? 'this account';
             confirm({
-                title: 'Delete this transfer?',
-                body: `All ${n} rows go, and both balances are restored.`,
-                ok: `Delete ${n} rows`,
+                title: oneSided ? 'Delete this entry?' : 'Delete this transfer?',
+                body: oneSided
+                    ? `The other account was deleted, so only ${here} changes: ${n === 1 ? 'this row goes' : `these ${n} rows go`} and its balance is restored.`
+                    : `All ${n} rows go, and both balances are restored.`,
+                ok: n === 1 ? 'Delete entry' : `Delete ${n} rows`,
                 onYes: async () => { if (await run(() => deleteTransfer(group), say, 'Transfer deleted')) setOpen(null); },
             });
             return;
@@ -1028,6 +1033,8 @@ function LockedSheet({ txnId, onClose, onDelete, onGoToInvestments, onGoToReconc
     // A trade leg whose trade is gone has nothing to delete it through, so it
     // gets its own delete button (the API allows deleting exactly these rows).
     const isOrphan = isOrphanedTradeLeg(txn, state.investmentTransactions);
+    // Same for a transfer side whose other account was deleted.
+    const isTransferOrphan = isOrphanedTransferLeg(txn, state.transactions);
     const legs = txn.transferGroup ? state.transactions.filter((t) => t.transferGroup === txn.transferGroup) : [txn];
 
     return (
@@ -1039,7 +1046,7 @@ function LockedSheet({ txnId, onClose, onDelete, onGoToInvestments, onGoToReconc
             footer={
                 <>
                     <button className="btn ghost" onClick={onClose}>Close</button>
-                    {isOrphan
+                    {isOrphan || isTransferOrphan
                         ? <button className="btn danger" onClick={() => onDelete(txn.id)}>Delete entry</button>
                         : isTrade
                             ? <button className="btn" onClick={onGoToInvestments}>Go to Investments</button>
@@ -1063,6 +1070,8 @@ function LockedSheet({ txnId, onClose, onDelete, onGoToInvestments, onGoToReconc
             <p className="mute">
                 {isOrphan
                     ? "This is the cash side of a trade whose investment account was deleted. The money really moved, so it stays on this account and isn't counted as income or spending. Delete it only if it never happened: that reverses its effect on the balance."
+                    : isTransferOrphan
+                    ? "This is one side of a transfer whose other account was deleted. The money really moved, so it stays on this account and isn't counted as income or spending. Delete it only if it never happened: that reverses its effect on the balance."
                     : isTrade
                     ? 'This is the cash side of a trade. It can only be removed by deleting the trade in Investments.'
                     : "A transfer moves money between your accounts, so it isn't income or spending. Its sides can't be changed one at a time; delete it and record it again to fix it."}

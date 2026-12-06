@@ -1,6 +1,5 @@
-from django.db.models import Count, ProtectedError, Q
+from django.db.models import Count, Q
 from rest_framework import viewsets
-from rest_framework.exceptions import ValidationError
 from .models import Account, ValuationEntry
 from .query_params import uuid_param
 from .serializers import AccountSerializer, ValuationEntrySerializer
@@ -23,17 +22,9 @@ class AccountViewSet(viewsets.ModelViewSet):
         serializer.save(user=self.request.user)
 
     def perform_destroy(self, instance):
-        try:
-            instance.delete()
-        except ProtectedError:
-            # FundAllocation rows PROTECT their account: fund history can't be
-            # deleted with it, or the pockets it explains would lose their trail.
-            if instance.fund_allocations.exists():
-                raise ValidationError({
-                    'detail': "This account has fund history, so it can't be deleted.",
-                    'code': 'account_has_fund_history',
-                })
-            raise
+        # Account.delete() removes the fund history too, keeps trade cash
+        # legs and the other side of transfers on the remaining accounts.
+        instance.delete()
 
 
 class ValuationEntryViewSet(viewsets.ModelViewSet):

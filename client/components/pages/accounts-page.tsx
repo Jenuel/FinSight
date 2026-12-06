@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { useFinance } from '@/lib/context';
 import { Account, AccountType } from '@/lib/types';
 import { BASE_CURRENCY, currencySymbol, formatMoney, sumMoney, todayIso } from '@/lib/money';
-import { classificationFor, netWorthBase } from '@/lib/ledger';
+import { classificationFor, isOrphanedTransferLeg, netWorthBase } from '@/lib/ledger';
 import { COVER_COLORS, ICONS, TYPE_GROUPS, TYPE_ICON, TYPE_LABELS, accountKind, dayLabel, emblemFor, guessType } from '@/lib/design';
 import { INSTITUTIONS, Institution, searchInstitutions } from '@/lib/institutions';
 import { CloseButton, ModalShell } from '@/components/ui/modal';
@@ -212,6 +212,7 @@ export function AccountsPage({ onOpenFunds }: { onOpenFunds?: (accountId: string
                                 The cash those trades paid or received stays on your cash accounts, as your bank shows it. Their balances don&apos;t change.
                             </p>
                         )}
+                        <DeleteAccountNotes account={deleting} />
                         <div className="fld">
                             <label htmlFor="da-in">Type <b>{deleting.name}</b> to confirm</label>
                             <input id="da-in" className="in" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
@@ -474,5 +475,34 @@ function AccountSlip({
                 </div>
             </form>
         </ModalShell>
+    );
+}
+
+/**
+ * What else deleting an account changes: transfers with other accounts stay
+ * there as one-sided entries, and the account's funds go with it.
+ */
+function DeleteAccountNotes({ account }: { account: Account }) {
+    const { state } = useFinance();
+    const groups = new Set(
+        state.transactions
+            .filter((t) => t.accountId === account.id && t.transferGroup && t.transferRole !== 'trade')
+            .map((t) => t.transferGroup),
+    );
+    const others = new Set(
+        state.transactions
+            .filter((t) => t.accountId !== account.id && t.transferGroup && groups.has(t.transferGroup) && !isOrphanedTransferLeg(t, state.transactions))
+            .map((t) => t.transferGroup),
+    );
+    const hasFunds = state.funds.some((f) => f.accountId === account.id);
+    return (
+        <>
+            {others.size > 0 && (
+                <p className="hint">
+                    {others.size === 1 ? '1 transfer' : `${others.size} transfers`} with your other accounts stay{others.size === 1 ? 's' : ''} on those accounts as one-sided entries, so their balances don&apos;t change. You can delete those entries later.
+                </p>
+            )}
+            {hasFunds && <p className="hint">Its funds and their history go with it.</p>}
+        </>
     );
 }

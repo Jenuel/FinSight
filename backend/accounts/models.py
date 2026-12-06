@@ -128,9 +128,26 @@ class Account(models.Model):
         # still isn't income or spending, and the person can delete it on its
         # own (an orphaned trade leg). Its description is filled in first,
         # since the trade that explained it is going.
+        from funds.models import FundAllocation
         from transactions.models import Transaction
 
         with transaction.atomic():
+            # Transfers with this account: the other side stays on its
+            # account (the money really moved there or from there) as an
+            # orphaned transfer leg, still not income or spending, and
+            # deletable on its own. Say which account it was.
+            groups = (
+                self.transactions.exclude(transfer_group__isnull=True)
+                .exclude(transfer_role='trade')
+                .values_list('transfer_group', flat=True)
+            )
+            for leg in Transaction.objects.filter(transfer_group__in=list(groups)).exclude(account=self):
+                Transaction.objects.filter(pk=leg.pk).update(
+                    description=f'{leg.description or "Transfer"} ({self.name}, account deleted)'
+                )
+            # The fund history explains this account's pockets only. It goes
+            # with the account, like the transactions it explains (ACC-07).
+            FundAllocation.objects.purge_account_history(self)
             for trade in self.investment_transactions.select_related('security').exclude(
                 cash_transaction__isnull=True
             ):

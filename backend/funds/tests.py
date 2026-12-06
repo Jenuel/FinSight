@@ -696,15 +696,21 @@ class ArchiveDeleteFundTests(FundTestCase):
         r = self.client.patch(url, {'color': 'teal'}, format='json')
         self.assertEqual(r.status_code, status.HTTP_400_BAD_REQUEST)
 
-    def test_account_with_fund_history_cannot_be_deleted(self):
+    def test_account_with_fund_history_deletes_with_it(self):
+        # Funds used, then archived: the account still deletes (ACC-07), and
+        # its funds and fund ledger go with it.
+        self.spend('100.00', fund=self.travel)
+        self.client.post(reverse('fund-archive', args=[self.travel.pk]), {'empty_to_unassigned': True}, format='json')
+        other = self.account('GCash', 'ewallet', '50.00')
+        self.fund('Food', '20.00', account=other)
         r = self.client.delete(reverse('account-detail', args=[self.bank.pk]))
-        self.assertEqual(r.status_code, status.HTTP_400_BAD_REQUEST, r.data)
-        self.assertEqual(r.data['code'], 'account_has_fund_history')
-        self.assertTrue(Account.objects.filter(pk=self.bank.pk).exists())
-        # An account with no fund history still deletes as before.
-        wallet = self.account('Wallet', 'cash', '10.00')
-        r = self.client.delete(reverse('account-detail', args=[wallet.pk]))
         self.assertEqual(r.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Account.objects.filter(pk=self.bank.pk).exists())
+        self.assertFalse(Fund.objects.filter(account_id=self.bank.pk).exists())
+        self.assertFalse(FundAllocation.objects.filter(account_id=self.bank.pk).exists())
+        # Another account's funds are untouched.
+        self.assertTrue(FundAllocation.objects.filter(account=other).exists())
+        self.assertBalanced(other)
 
 
 class TransferTests(FundTestCase):

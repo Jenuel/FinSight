@@ -250,6 +250,21 @@ class Transaction(models.Model):
         return getattr(self, 'investment_transaction', None) is None
 
     @property
+    def is_orphaned_transfer_leg(self):
+        """
+        True for a transfer row (out, in or fee) with no side left on another
+        account: the other account was deleted. With nothing to move money to
+        or from, it can be deleted on its own; it still isn't income or
+        spending, because the money really moved between the person's accounts.
+        """
+        if self.transfer_role not in ('out', 'in', 'fee') or self.transfer_group is None:
+            return False
+        return not (
+            Transaction.objects.filter(transfer_group=self.transfer_group)
+            .exclude(account_id=self.account_id).exists()
+        )
+
+    @property
     def signed_amount(self):
         amount = Decimal(str(self.amount))
         return amount if self.transaction_type == 'income' else -amount
