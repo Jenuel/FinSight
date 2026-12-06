@@ -103,13 +103,19 @@ curl -s -X POST "$API/accounts/" -H "Authorization: Bearer $TOKEN" -H "Content-T
 | 400 | `{"currency": ["Currency must be a three-letter ISO 4217 code, e.g. PHP or USD."]}` | bad currency |
 | 400 | `{"initial_balance": ["Investment accounts start empty; record buys to add holdings."]}` | balance on an `investment` account |
 
+Send `request_id` (a UUID made once per new account) to make the create safe to retry: a repeat with the same id creates one account and returns the first response with `Idempotent-Replayed: true`.
+
 ## Get, update, delete an account
 | Request | Success | Notes |
 |---|---|---|
 | `GET /api/accounts/{id}/` | `200` with the account | |
 | `PATCH /api/accounts/{id}/` | `200` with the account | change `name`, `account_type`, `currency`, `opened_on`, `color`, `icon` |
 | `PUT /api/accounts/{id}/` | `200` | full update; `name` required |
-| `DELETE /api/accounts/{id}/` | `204` | deletes the account and its transactions, valuations, reconciliation sessions and trades |
+| `DELETE /api/accounts/{id}/` | `204` | deletes the account and its transactions, valuations, reconciliation sessions, trades, funds and fund history |
+
+An account with a balance (or opening balance) or any activity can't switch between an asset type and a liability type (for example `checking` → `credit`): `400 {"account_type": ["An account with a balance or activity cannot switch from an asset to a liability. Create a new account instead."]}`. Switching within one kind (`checking` → `savings`, `credit` → `loan`) is allowed.
+
+Deleting an account that has funds also deletes its funds and its fund ledger. Transfers with other accounts keep their other side on those accounts, with `" (<name>, account deleted)"` added to the description; those rows stay transfers and can be deleted on their own ([transactions](transactions.md#transfers)).
 
 ```sh
 curl -s -X PATCH "$API/accounts/3f6c2a1e-8b4d-4c2a-9e1f-0a7b5c3d2e10/" \

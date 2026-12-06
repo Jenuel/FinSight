@@ -46,10 +46,10 @@ Read this when building or changing a feature, to check the expected behaviour. 
 | ACC-01 | The user can create an account with a name (required), a type, a currency, an opening date, an opening balance, a colour and an icon. Types: checking, savings, e-wallet, cash, credit card, loan, investment, property, vehicle, other asset. |
 | ACC-02 | The user can pick a known bank or e-wallet from a preset list, which fills in the name, type, colour and icon. |
 | ACC-03 | Typing an account name suggests a type and icon. |
-| ACC-04 | The user can edit an account's name, type, colour and icon. A type change that would change how the account is valued is refused once it has activity. |
+| ACC-04 | The user can edit an account's name, type, colour and icon. A type change that would change how the account is valued is refused once it has activity, and a switch between something owned and something owed is refused once it has activity or a balance (decision 15). |
 | ACC-05 | Each account has a currency (default PHP), and every amount for that account is shown in it. |
 | ACC-06 | A cash account's balance never changes silently. Changing it goes through reconciliation (REC-11), so the history stays correct. |
-| ACC-07 | Deleting an account requires the user to type its exact name. Its transactions, valuations and trades go with it. |
+| ACC-07 | Deleting an account requires the user to type its exact name. Its transactions, valuations, trades and funds go with it (decision 16). Transfers with other accounts stay there as one-sided entries (decision 17). |
 | ACC-08 | The accounts list shows each account's name, type, currency, current value, colour and icon, with an empty state and an add action when there are none. Foreign-currency accounts also show the PHP value, or that a rate is missing. |
 | ACC-09 | The accounts page shows net worth, total assets and total owed in PHP, plus a subtotal per account type, and says how many accounts are left out for a missing FX rate. |
 | ACC-10 | Credit cards and loans are liabilities. Their balance is entered and shown as a negative amount owed, and the form explains the sign. |
@@ -63,8 +63,9 @@ Read this when building or changing a feature, to check the expected behaviour. 
 | TXN-01 | Quick log accepts one line of free text, for example `50 food for lunch on Jun 1` or `+4500 salary from checking`. |
 | TXN-02 | A leading `+` means income. An unsigned amount means expense. |
 | TXN-03 | Before saving, the user sees a live preview of the parsed type, amount (in the account's currency), category, date and account. Invalid input shows the expected format. |
-| TXN-04 | The parser reads a month and day as a date (current year by default; decision 4), an account name, and a category from a keyword or category name. Anything else falls back to "Other". |
+| TXN-04 | The parser reads a month and day as a date (the most recent such day that isn't in the future; decision 4), an account name, and a category from a keyword or category name. Anything else falls back to "Other". |
 | TXN-05 | An amount must be a positive number no greater than 1,000,000. |
+| TXN-05a | An entry can't be dated in the future (decision 14). |
 | TXN-06 | A manual form creates a transaction with account, type, category, amount, optional description and date (default today). |
 | TXN-07 | Category choices match the transaction type. |
 | TXN-08 | The user can edit an existing transaction's amount, type, category, account, date and description. |
@@ -216,7 +217,6 @@ Read this when building or changing a feature, to check the expected behaviour. 
 Open:
 
 2. **Tags.** The `Transaction` type has `tags`, but the API doesn't store them. Build them, or remove them from the type?
-4. **Quick-log dates.** A date without a year (`Dec 31` entered in January) is read as the current year. Keep that, or pick the most recent past date?
 5. **List totals.** Should list totals follow the active filters, or stay overall?
 6. **Local-mode sign-in.** Local mode offers only the demo. Should it support a real local account?
 8. **Recurring transactions.** Not built. Confirm they stay out of scope.
@@ -225,9 +225,14 @@ Decided:
 
 1. **Categories.** A fixed, client-side list. The server stores a category as plain text and writes its own names on the rows it creates (transfers, fees, trade legs, dividends, adjustments). Users don't define categories.
 3. **Currency.** Multi-currency: a currency per account and per security, FX rates typed in by hand, totals in PHP.
+4. **Quick-log dates.** A date without a year is the most recent such day that isn't in the future (`Dec 31` entered in January is last December), since future entries are refused (decision 14).
 7. **Scope.** Password reset and server-side paging of the transaction list are in scope for this release (AUTH-10, LIST-10). Automatic prices and FX rates (INV-11, FX-06) and data import stay out.
 9. **Editing trades.** Delete and record again. There is no edit flow (INV-09).
 10. **Back-dated rows (`is_backdated`).** A label for a row logged late. It is real money the statement already shows, so reconciliation counts it like any row (REC-13).
 11. **Deleting an investment account.** The cash legs of its trades stay on the cash accounts, as the bank shows them. They stay trade legs (not income or spending) and can be deleted on their own.
 12. **Closed reconciliation periods.** Locked rather than marked stale: changes to money in the period are refused until the session is reopened (REC-14, REC-15).
 13. **Funds and recorded facts.** Funds never stop the ledger from recording something that already happened: reconciliation adjustments, trade cash legs and undoing trades or transfers may take Unassigned below zero, and the Funds page shows the shortfall with a fix. Ordinary spends keep the fund check and its quick fixes.
+14. **Future-dated entries.** Refused: transactions, transfers, trades and reconciliation periods are dated on or before the day they happen, so the balance and net worth "today" always agree. Scheduled entries stay out of scope (open decision 8).
+15. **Asset ↔ liability.** An account with activity or a balance can't switch between something owned and something owed; it can still switch within one kind.
+16. **Deleting an account with funds.** Its funds and fund history go with it, like its transactions.
+17. **Transfers with a deleted account.** The other side stays on its account as a one-sided transfer: not income or spending, deletable on its own, with the deleted account named in its description.

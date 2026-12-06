@@ -62,6 +62,7 @@ curl -s -X POST "$API/reconciliations/" -H "Authorization: Bearer $TOKEN" -H "Co
 | 400 | `{"account": ["House is valued manual, not by transactions, so it has nothing to reconcile."]}` | a manual or investment account |
 | 400 | `{"account": ["Wallet already has an open reconciliation. Close or discard it first."]}` | the account already has an open session |
 | 400 | `{"period_end": ["The period has to end after it starts."]}` | |
+| 400 | `{"period_end": ["A statement can't cover days that haven't happened yet."]}` | `period_start` or `period_end` after tomorrow (server day, UTC); the field named is the one in the future |
 | 400 | `{"period_start": ["Wallet is already reconciled from 2026-10-01 to 2026-10-31. Start the new period after 2026-10-31."]}` | the period shares a day with a closed session; an open-ended period overlaps every closed session that ends on or after its start |
 | 400 | `{"period_start": ["This field is required."]}` | missing fields |
 

@@ -13,7 +13,7 @@ Every change moves the account's stored `balance` in the same database transacti
 | `amount` | decimal string | request, response | **required**; 0.01 to 9,999,999,999.99, 2 places; always positive |
 | `category` | string | request, response | ≤ 100; default `Uncategorized`; free text (categories are not a server resource) |
 | `description` | string \| null | request, response | optional |
-| `transaction_date` | date | request, response | default today (UTC) |
+| `transaction_date` | date | request, response | default today (UTC); not after tomorrow (see [Dates](#dates)) |
 | `entry_type` | `exact` \| `estimated` \| `manual` | request, response | default `exact` |
 | `reconciliation_status` | `pending` \| `cleared` \| `adjusted` | response | `pending` on new rows; a reconciliation close sets `cleared` (or `adjusted` on its adjustment) |
 | `reconciliation_session` | UUID \| null | response | set on adjustments a close created |
@@ -115,6 +115,12 @@ curl -s -X POST "$API/transactions/" -H "Authorization: Bearer $TOKEN" -H "Conte
 | 400 | `{"transaction_type": ["\"refund\" is not a valid choice."]}` | |
 | 400 | `{"account": ["Condo Unit is not a cash account; it is valued manual, not by transactions."]}` | manual or investment account |
 | 400 | `{"account": ["Invalid pk \"…\" - object does not exist."]}` | unknown account, or another user's |
+| 400 | `{"detail": "2026-12-20 is in the future. Record an entry on or after the day it happens.", "code": "future_date", "date": "2026-12-20"}` | `transaction_date` after tomorrow (server day, UTC); see [Dates](#dates) |
+
+Send `request_id` (a UUID the client makes once per entry) to make a create safe to retry: a repeat with the same id records nothing and returns the first response with the header `Idempotent-Replayed: true`. Transfers, trades, accounts, funds and fund moves take it too. A request that failed (4xx) frees its id.
+
+### Dates
+An entry is recorded on or after the day it happens: a `transaction_date` later than **tomorrow** on the server's (UTC) calendar returns `400` with `code: "future_date"`. The extra day keeps "today" allowed for a person whose day (Asia/Manila) is ahead of UTC. A future row moved the balance at once while net worth "today" left it out, so the two disagreed. Moving an existing row's date into the future is refused the same way; a row already dated in the future (from before this rule) can still be edited without changing its date. Transfers, trades and reconciliation periods follow the same rule.
 
 ## Get, update, delete a transaction
 | Request | Success | Notes |
@@ -123,6 +129,8 @@ curl -s -X POST "$API/transactions/" -H "Authorization: Bearer $TOKEN" -H "Conte
 | `PATCH /api/transactions/{id}/` | `200` | balances move to match; changing `account` moves the amount between the two accounts |
 | `PUT /api/transactions/{id}/` | `200` | `account`, `transaction_type`, `amount` required |
 | `DELETE /api/transactions/{id}/` | `204` | reverses the balance effect |
+
+Changing the date to one after tomorrow returns `400` with `code: "future_date"` ([Dates](#dates)).
 
 A row dated inside a **closed reconciliation** period of its account can't be created, deleted, or have its amount, type, account or date changed (moving a row into such a period counts too). Its description and category can still change. Transfers and trade cash legs follow the same rule. Reopen the reconciliation to change it:
 
@@ -137,7 +145,7 @@ Rows that belong to a transfer or trade (`transfer_role` set) can't be edited or
 | Status | Body | Cause |
 |---|---|---|
 | 400 | `{"non_field_errors": ["This row is part of a transfer or investment trade. Delete the transfer (or the investment transaction) and record it again instead of editing one side."]}` | `PUT`/`PATCH` on such a row |
-| 400 | `{"detail": "This row is one side of a transfer or investment trade. Delete it through /api/transfers/ or /api/investment-transactions/ so every side goes together."}` | `DELETE` on such a row. A `trade` row whose trade no longer exists can be deleted |
+| 400 | `{"detail": "This row is one side of a transfer or investment trade. Delete it through /api/transfers/ or /api/investment-transactions/ so every side goes together."}` | `DELETE` on such a row. A `trade` row whose trade no longer exists, or a transfer row whose other account was deleted, can be deleted (never refused for funds) |
 | 404 | `{"detail": "No Transaction matches the given query."}` | unknown or foreign ID |
 
 ## Transfers
@@ -158,8 +166,9 @@ Paying a credit card is a transfer **to** the card account: its negative balance
 | `amount` | decimal string | yes | > 0, 2 places; in `from_account`'s currency |
 | `to_amount` | decimal string \| null | **when currencies differ** | > 0; the amount received, in `to_account`'s currency. With the same currency it must equal `amount` |
 | `fee` | decimal string \| null | no | ≥ 0; in `from_account`'s currency |
-| `date` | date | yes | |
+| `date` | date | yes | not after tomorrow ([Dates](#dates)) |
 | `description` | string | no | default `"<from name> → <to name>"`; the fee row gets `"Fee: <description>"` |
+| `request_id` | UUID | no | makes a retry safe: a repeat with the same id records once |
 
 Between currencies, the two amounts are stored as given, so the rate actually received is kept on record. No FX rate is needed or used.
 
@@ -195,9 +204,12 @@ curl -s -X POST "$API/transfers/" -H "Authorization: Bearer $TOKEN" -H "Content-
 | 400 | `{"detail": "Both accounts use the same currency, so the amounts must match. Record any fee separately."}` | |
 | 400 | `{"detail": "Amount must be greater than zero."}` / `"Amount received must be greater than zero."` / `"Fee cannot be negative."` | |
 | 400 | `{"to_account": ["Condo Unit is not a cash account."]}` | manual or investment account |
+| 400 | `{"detail": "… is in the future. …", "code": "future_date", "date": …}` | `date` after tomorrow |
 | 400 | `{"from_account": ["Invalid pk \"…\" - object does not exist."]}` | unknown account, or another user's (same for `to_account`) |
 
 There is no `GET /api/transfers/`. To read one transfer, use `GET /api/transactions/?transfer_group={group}`.
+
+When one of the two accounts is deleted, the other account keeps its side of the transfer (the money really moved), with `" (<deleted account name>, account deleted)"` added to the description. It stays a transfer row (not income or spending). It can be deleted with `DELETE /api/transactions/{id}/` or with the transfer delete below.
 
 ## Delete a transfer
 `DELETE /api/transfers/{transfer_group}/` deletes every row of the transfer, including the fee, and reverses each balance effect. It returns `204 No Content`. On an account with funds it is never refused for funds: a fund that has since spent the money gives back what it holds, and Unassigned covers the rest (it may go below zero).

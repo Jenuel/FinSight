@@ -158,6 +158,9 @@ Validation failures from the trade rules come back as `400 {"detail": …}`:
 | `VT trades in USD but Everyday Savings is in PHP: enter the cash amount in PHP.` | currencies differ and no `cash_amount` |
 | `Everyday Savings is not a cash account.` | `cash_account` is manual or investment |
 | `Cash amount must be greater than zero.` | |
+| `2026-12-20 is in the future. Record a trade on or after the day it happens.` | `date` after tomorrow (server day, UTC) |
+
+Send `request_id` (a UUID made once per trade) to make the create safe to retry: a repeat with the same id records one trade and one cash leg, and returns the first response with `Idempotent-Replayed: true`.
 
 An unknown or foreign `account`, `security` or `cash_account` gives `400 {"<field>": ["Invalid pk \"…\" - object does not exist."]}`.
 

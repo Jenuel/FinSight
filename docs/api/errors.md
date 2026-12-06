@@ -58,6 +58,7 @@ The API does not return `403` for authentication problems, or `409` for conflict
 | 400 | `Invalid pk "…" - object does not exist.` | a related ID that doesn't exist or belongs to another user (the two are indistinguishable) |
 | 400 | `{"detail": "This list has more than 1000 rows. Page through it with ?limit= (up to 200) and ?offset=.", "code": "page_required"}` | an unpaged list over 1,000 rows ([paging](README.md#conventions)) |
 | 400 | `{"detail": "Wallet is reconciled from … to …. Reopen that reconciliation to change entries in it.", "code": "period_reconciled", "session": …, "period_start": …, "period_end": …}` | a write that would move money inside a closed reconciliation period ([transactions](reference/transactions.md#get-update-delete-a-transaction)) |
+| 400 | `{"detail": "2026-12-20 is in the future. Record an entry on or after the day it happens.", "code": "future_date", "date": "2026-12-20"}` | a transaction or transfer dated after tomorrow ([transactions](reference/transactions.md#dates)) |
 | 400 | `Currency must be a three-letter ISO 4217 code, e.g. PHP or USD.` | any `currency` |
 | 400 | `Date has wrong format. Use one of these formats instead: YYYY-MM-DD.` | any date field in a body |
 | 400 | `JSON parse error - …` (in `detail`) | malformed JSON body |

@@ -27,16 +27,20 @@ Read this before changing anything in `backend/`. The endpoint-by-endpoint contr
   - market: `investment`, valued from holdings
   - ledger: `checking`, `savings`, `cash`, `ewallet`, `credit`, `loan`
 - On create, a manual account's `initial_balance` becomes its first valuation; an investment account must start at 0.
-- Currency can't change, and an account can't switch valuation mode, once it has transactions, valuations or trades.
+- Currency can't change, and an account can't switch valuation mode, once it has transactions, valuations or trades. It can't switch classification (asset ↔ liability) once it has activity or a non-zero balance or opening balance: that would flip the meaning of every amount.
 - Responses include `current_value` (own currency) and `current_value_base` (PHP, `null` if an FX rate is missing).
 - Deleting an account cascades to its transactions and valuations. An investment account's trades go with it, but their cash legs **stay** on the cash accounts (the money really moved, and a closed reconciliation may include it); `Account.delete()` only rewrites each leg's description, then the cascade removes the trades without calling `InvestmentTransaction.delete()`. The legs become orphaned trade legs: still not income or spending, deletable on their own.
+- Transfers survive the same way: the other side of each transfer stays on its account, with "(<name>, account deleted)" added to its description (`Transaction.is_orphaned_transfer_leg`). It can be deleted on its own.
+- The account's fund history goes with it: `FundAllocation.objects.purge_account_history()` removes its allocations in one raw delete (the rows PROTECT each other and their funds), then the cascade removes the funds. Append-only still holds for every account that exists.
 
 ## Transactions and transfers (`transactions/`)
 - Transactions post only to ledger-mode accounts. The list endpoint filters by `account`, `transaction_type`, `category`, `start_date`, `end_date`, `entry_type`, `reconciliation_status`, `reconciliation_session`, `is_adjustment`, `is_backdated`, `transfer_group`, plus `cashflow` (income and spending only), `search` (description, category or amount) and opt-in `limit`/`offset` paging.
 - `amount_base` is the PHP amount at the transaction date's rate, or `null`.
 - A transfer (`transactions/services.py: create_transfer`) writes 2–3 rows in one atomic block, sharing `transfer_group`, with `transfer_role` `out`, `in` and optionally `fee`. Different currencies require `to_amount`; same currency requires equal amounts.
 - `trade` marks the cash leg of an investment buy or sell. Rows with role `out`/`in`/`trade` are **not** income or spending; `fee` is spending.
-- A single leg can't be edited or deleted through `/api/transactions/` (400). Delete the whole transfer via `/api/transfers/{group}/`, or the trade via `/api/investment-transactions/{id}/`. The one exception is a `trade` leg whose trade no longer exists (`Transaction.is_orphaned_trade_leg`, left by deletes before the fix above): it can be deleted on its own.
+- A single leg can't be edited or deleted through `/api/transactions/` (400). Delete the whole transfer via `/api/transfers/{group}/`, or the trade via `/api/investment-transactions/{id}/`. The exceptions are a `trade` leg whose trade no longer exists (`Transaction.is_orphaned_trade_leg`) and a transfer leg whose other account was deleted (`Transaction.is_orphaned_transfer_leg`): each can be deleted on its own, with `allow_unassigned_short` set, as for a whole transfer.
+- No future dates: `Transaction.save()` refuses a new row, or a date change, after `latest_entry_date()` (server today + 1 day, for UTC+8 users) with `FutureDateError` → `400 code: "future_date"`. Trades and reconciliation periods use the same limit.
+- Creates of transactions, transfers, trades, accounts, funds and fund moves go through `funds.idempotency.run_once`: a repeated `request_id` replays the stored response.
 - `reconciliation_session`, `reconciliation_status` and `is_adjustment` are read-only in the API: only a reconciliation close writes them. `entry_type` and `is_backdated` stay client-writable.
 - Server-written categories: `Transfer`, `Fees`, `Investments`, `Dividends`, `Reconciliation Adjustment`.
 
