@@ -14,7 +14,8 @@ Login gating lives in `client/app/page.tsx`: Clerk's signed-in state in API mode
 
 ## Client
 - `client/lib/auth.tsx` is the **only** module that calls Clerk hooks. Everything else uses `useAppAuth()`, which returns `{ isLoaded, isSignedIn, email, getToken, signOut, signIn, signUp }`. In local mode it returns a no-auth stand-in, so local builds need no Clerk keys.
-- `client/app/layout.tsx` mounts `<ClerkProvider>` only in API mode. `client/proxy.ts` (Next 16's middleware file) runs `clerkMiddleware()` only in API mode with a publishable key; without the secret key it would throw on every request.
+- `client/app/layout.tsx` mounts `<ClerkProvider dynamic>` only in API mode. `client/proxy.ts` (Next 16's middleware file) runs `clerkMiddleware()` only in API mode with a publishable key; without the secret key it would throw on every request.
+- `proxy.ts` also sets the Content-Security-Policy with a fresh nonce per request: Clerk builds it in API mode (`contentSecurityPolicy: { strict: true }`, plus the API origin in `connect-src`), and `localProxy` builds an equivalent one without Clerk hosts in local mode. Only scripts carrying the nonce run, plus the scripts they load (`'strict-dynamic'`). Next.js puts the nonce on its own scripts, `layout.tsx` on the inline theme script, and `dynamic` makes `ClerkProvider` put it on Clerk's. Every page therefore renders per request. A new inline `<script>` needs `nonce={nonce}` from `headers().get('x-nonce')` or it won't run; a new third-party origin the browser calls needs adding to `connect-src` in `proxy.ts`.
 - `getToken(options?: { skipCache?: boolean })` (`TokenGetter` in `client/lib/services/data-service.ts`) returns Clerk's cached session token; `skipCache: true` forces a fresh one.
 - Sign-in and sign-up screens: `client/components/pages/auth-page.tsx`.
 - Password reset (AUTH-10), `ResetPassword` in the same file, uses Clerk's email-code flow: `signIn.create({ identifier })`, then `signIn.resetPasswordEmailCode.sendCode()`, then `verifyCode({ code })` (the status becomes `needs_new_password`), then `submitPassword({ password, signOutOfOtherSessions: true })` and `finalize()`. A rejected password can be retried without a new code. If Clerk wants another step after the reset (a second factor), the page returns to sign-in with a note. Requires the email-code reset to be enabled in the Clerk dashboard. Not yet exercised against a real Clerk instance.
@@ -24,9 +25,10 @@ Login gating lives in `client/app/page.tsx`: Clerk's signed-in state in API mode
 
 ## Backend
 - `ClerkJWTAuthentication` (`backend/accounts/authentication.py`) reads `Authorization: Bearer <token>`:
-  1. fetches the signing key from `CLERK_JWKS_URL` (cached `PyJWKClient`, 1 h)
+  1. fetches the signing key from `CLERK_JWKS_URL` (cached `PyJWKClient`, 1 h; an unknown `kid` refetches at most once a minute; tokens over 4,096 characters are rejected first)
   2. verifies RS256 signature, `exp` and `sub`; `iss` when `CLERK_ISSUER` is set
-  3. checks `azp` against `CLERK_AUTHORIZED_PARTIES` when both are present
+  3. checks `azp` against `CLERK_AUTHORIZED_PARTIES` when that is set; a token without `azp` fails
+  - any failure is a 401 saying only `Invalid token.` (or `Token has expired.`); the reason goes to the server log
   4. gets or creates a Django `User` with `username = sub`, syncing the email claim
 - No `Authorization` header → no user → 401 from the global `IsAuthenticated` (the class sets `WWW-Authenticate: Bearer realm="api"` so DRF doesn't downgrade to 403).
 - `CLERK_JWKS_URL` is required when `DEBUG=False`; settings refuse to boot without it.
@@ -38,5 +40,5 @@ Login gating lives in `client/app/page.tsx`: Clerk's signed-in state in API mode
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | client (public) | required in API mode |
 | `CLERK_SECRET_KEY` | client server-side | used by `clerkMiddleware()` |
 | `CLERK_JWKS_URL` | backend | key set for verification |
-| `CLERK_ISSUER` | backend | enables `iss` check |
-| `CLERK_AUTHORIZED_PARTIES` | backend | allowed `azp` origins: must include the web app's origin (e.g. `http://localhost:3001`) |
+| `CLERK_ISSUER` | backend | enables `iss` check; required when `DEBUG=False` |
+| `CLERK_AUTHORIZED_PARTIES` | backend | allowed `azp` origins: must include the web app's origin (e.g. `http://localhost:3001`); required when `DEBUG=False` |

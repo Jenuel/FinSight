@@ -448,6 +448,90 @@
 
   /* Passbook illustration on the sign-in screen */
   .passbook { max-width: 520px; width: 100%; align-self: center; background: #F7F5EC; color: #1A2420; border-radius: 6px 16px 16px 6px; padding: 26px 26px 22px 34px; box-shadow: -10px 0 0 #1E4A3B, 0 30px 60px rgba(0,0,0,.35); position: relative; transform: rotate(-1.5deg); }
+
+  /* ---------- Funds (Funds-App.dc.html) ----------
+     All new elements. Phone-only and wide-only parts are scoped to .fxpage
+     and .fxmodal so no existing screen changes. */
+  .fxcrumb { display: inline-flex; align-items: center; gap: 6px; background: transparent; border: 0; padding: 0; color: var(--mute); font: 500 13px var(--font-sans); cursor: pointer; }
+  .fxcrumb:hover { color: var(--ink); }
+  .fxhead { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: flex-end; justify-content: space-between; }
+  .fxseal { flex: none; width: 52px; height: 52px; border-radius: 50%; background: var(--c); color: var(--t); box-shadow: inset 0 0 0 2.5px var(--c2), inset 0 0 0 5px var(--c); display: flex; align-items: center; justify-content: center; font: 700 14px var(--font-heading); }
+  .fxband { display: grid; grid-template-columns: minmax(220px, .8fr) minmax(0, 2fr); gap: 22px 40px; align-items: center; }
+  .fxbal { font-size: clamp(30px, 3.6vw, 42px); font-weight: 600; letter-spacing: -.03em; line-height: 1.05; }
+  .fxbar { display: flex; height: 22px; border-radius: 7px; overflow: hidden; background: rgba(255,255,255,.08); gap: 2px; }
+  .fxbar span { display: block; height: 100%; min-width: 3px; background: var(--c); }
+  .fxbar span.un { background: repeating-linear-gradient(135deg, rgba(255,255,255,.28) 0 4px, rgba(255,255,255,.1) 4px 8px); }
+  .fxleg { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px; }
+  .fxleg span { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--side-ink); }
+  .fxleg i { width: 10px; height: 10px; border-radius: 3px; background: var(--c); flex: none; }
+  .fxleg i.un { background: repeating-linear-gradient(135deg, rgba(255,255,255,.55) 0 2px, rgba(255,255,255,.18) 2px 4px); }
+  .fxleg b { font: 600 12.5px var(--font-mono); color: #fff; }
+  .fxsum { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 1px dashed rgba(255,255,255,.2); font: 500 12.5px var(--font-mono); color: var(--side-ink); }
+  .fxsum .stamp { color: #7CE0BC; transform: rotate(-3deg); }
+  .fxgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+  .fxcard { position: relative; display: flex; flex-direction: column; gap: 10px; padding: 18px 18px 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  .fxcard::before { content: ""; position: absolute; left: 0; top: 0; right: 0; height: 5px; background: var(--c); }
+  .fxcard .fxname { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; }
+  .fxcard .fxamt { font: 600 24px var(--font-mono); letter-spacing: -.02em; }
+  .fxcard .fxmeter { height: 6px; border-radius: 6px; background: var(--rule); overflow: hidden; }
+  .fxcard .fxmeter span { display: block; height: 100%; background: var(--c); border-radius: 6px; }
+  .fxcard .fxlast { font-size: 12.5px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fxcard .fxacts { display: flex; gap: 6px; margin-top: auto; padding-top: 8px; border-top: 1px dashed var(--line); }
+  .fxcard.un { background: var(--paper2); border-style: dashed; border-width: 1.5px; }
+  .fxcard.un::before { background: repeating-linear-gradient(135deg, var(--mute) 0 4px, transparent 4px 8px); opacity: .5; }
+  .fxcard.add { align-items: center; justify-content: center; text-align: center; border: 1.5px dashed var(--line); background: transparent; cursor: pointer; color: var(--mute); font: inherit; min-height: 180px; }
+  .fxcard.add::before { display: none; }
+  .fxcard.add:hover { border-color: var(--acc); color: var(--acc); }
+  .fxplus { width: 40px; height: 40px; border-radius: 50%; border: 1.5px dashed currentColor; display: flex; align-items: center; justify-content: center; }
+  .fxfund { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; padding: 3px 9px 3px 7px; border-radius: 999px; background: color-mix(in srgb, var(--c) 12%, var(--paper)); color: color-mix(in srgb, var(--c) 75%, var(--ink)); white-space: nowrap; }
+  .fxfund::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+  .fxfund.un { --c: #7A8781; background: var(--paper2); border: 1px dashed var(--line); }
+  .fxarrow { color: var(--mute); margin: 0 2px; }
+  .fxsplit { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .fxsplit .fxfund { font-weight: 500; }
+  .st-move { color: var(--plum); }
+  .fxpick { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .fxopt { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-height: 64px; padding: 10px 12px 10px 16px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--paper); color: var(--ink); font: inherit; text-align: left; cursor: pointer; overflow: hidden; }
+  .fxopt::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--c); }
+  .fxopt.un::before { background: repeating-linear-gradient(180deg, #7A8781 0 4px, transparent 4px 8px); }
+  .fxopt b { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .fxopt small { font: 500 12px var(--font-mono); color: var(--mute); }
+  .fxopt:hover { border-color: var(--c); }
+  .fxopt.on { border-color: var(--tone); box-shadow: 0 0 0 3px var(--tone-bg); }
+  .fxopt.short small { color: var(--loss); }
+  .fxopt.short:not(.on) { opacity: .62; }
+  .fxopt.dim { opacity: .4; pointer-events: none; }
+  .fxafter { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font: 500 13px var(--font-mono); padding: 10px 12px; border-radius: 10px; background: var(--paper2); border: 1px solid var(--rule); }
+  /* Compact fund picker inside the transaction slip. */
+  .fxpick-sm { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+  .fxpick-sm .fxopt { min-height: 50px; padding: 7px 10px 7px 14px; }
+  .fxblock { scroll-margin: 90px 0 110px; display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border-radius: 12px; background: var(--loss-bg); border: 1.5px solid var(--loss); color: var(--ink); }
+  .fxblock b { color: var(--loss); }
+  .fxfix { display: flex; flex-wrap: wrap; gap: 8px; }
+  .fxfix .btn { border-color: var(--loss); color: var(--loss); background: var(--paper); }
+  .fxfix .btn:hover { background: var(--paper2); }
+  .fxparts { display: flex; flex-direction: column; gap: 6px; }
+  .fxpart { display: grid; grid-template-columns: minmax(0, 1fr) 150px; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+  .fxpart .in { min-height: 38px; text-align: right; font-family: var(--font-mono); font-size: 14px; }
+  .fxpart.rest { border-bottom: 0; font-weight: 600; }
+  .fxpart.rest .mono { text-align: right; padding-right: 12px; }
+  .fxmove { display: grid; grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr); gap: 10px; align-items: start; }
+  .fxmove .fxpick { grid-template-columns: minmax(0, 1fr); }
+  .fxmove .fxopt { min-height: 52px; }
+  .fxmid { display: flex; align-items: center; justify-content: center; height: 100%; min-height: 120px; color: var(--plum); }
+  .fxmid span { width: 40px; height: 40px; border-radius: 50%; background: var(--plum-bg); display: flex; align-items: center; justify-content: center; }
+  .sheet.fxsheet { max-width: 640px; --tone: var(--plum); --tone-bg: var(--plum-bg); }
+  .sheet.fxsheet.nf { max-width: 560px; --tone: var(--acc); --tone-bg: var(--soft); }
+  .fxsheet .slipamt { padding: 14px 16px; }
+  .fxsheet .slipin { font-size: 34px; }
+  .fxcols { display: flex; flex-wrap: wrap; gap: 8px; }
+  .fxcol { width: 34px; height: 34px; border-radius: 50%; border: 0; background: var(--c); cursor: pointer; box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--ring); }
+  .fxnote { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; color: var(--mute); padding: 10px 12px; border-radius: 10px; background: var(--paper2); }
+  .fxmini { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 12px; align-items: center; font-size: 13px; }
+  .fxmini .mono { text-align: right; }
+  .fxacctline { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--paper); }
+  .fxpage .ledger td.fxpart-cell { min-width: 220px; }
+  .fxtop, .fxpage .ph-only { display: none; }
 }
 
 /* ---------- motion ---------- */
@@ -531,6 +615,12 @@
 .ddpop { animation: ddIn .16s cubic-bezier(.2,.8,.2,1) both; }
 /* Loading skeleton */
 .skel { animation: sh 1.2s linear infinite; }
+/* Funds: card lift, fund picks, split bar (design motion (new element)) */
+.fxcard { transition: transform .18s, box-shadow .18s; }
+.fxcard:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(16,32,26,.08); }
+.fxbar span { transition: flex-grow .4s cubic-bezier(.2,.8,.2,1); }
+.fxopt { transition: border-color .18s, box-shadow .18s, transform .15s; }
+.fxopt:hover { transform: translateY(-1px); }
 
 /* Analytics charts. They replace client/'s recharts charts, so they keep
    recharts' timings: bars grow from the baseline in 600ms ease, areas are
@@ -548,6 +638,8 @@
 @media (prefers-reduced-motion: reduce) {
   .nav.on .tab, .gx, .todo-row, .todo-dot, .passbook, .passbook .stamp, .pbook, .toast, .ddpop, .skel { animation: none !important; }
   .pbook, .rswap, .qltrig, .pbspine, .pbcover, .cpick, .calnav, .calday, .ddchev, .qfbtn svg { transition: none !important; }
+  .fxcard, .fxbar span, .fxopt { transition: none !important; }
+  .fxcard:hover, .fxopt:hover { transform: none; }
 }
 
 /* ---------- responsive (design) ---------- */
@@ -584,4 +676,49 @@
 }
 @media (max-width: 640px) {
   .g2, .g3, .g4 { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Funds (design responsive rules, scoped to the Funds page and its dialogs) */
+@media (max-width: 1100px) {
+  .fxband { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 700px) {
+  .fxmove { grid-template-columns: minmax(0, 1fr); }
+  .fxmid { min-height: 0; height: auto; transform: rotate(90deg); }
+  .fxpart { grid-template-columns: minmax(0, 1fr) 120px; }
+}
+@media (max-width: 640px) {
+  .fxtop { display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 20; margin: 0 calc(-1 * clamp(16px, 3vw, 40px)); padding: 12px clamp(16px, 3vw, 40px); background: var(--bg); border-bottom: 1px solid var(--line); }
+  .fxpage { gap: 16px !important; }
+  .fxpage .ph-only { display: flex; }
+  .fxpage .tb-only { display: none !important; }
+  .fxhead { display: none; }
+  .fxband { gap: 16px; }
+  .fxbal { font-size: 32px; }
+  .fxgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .fxcard { padding: 14px 12px 10px; gap: 6px; }
+  .fxcard .fxamt { font-size: 17px; }
+  .fxcard .fxname { font-size: 13.5px; }
+  .fxcard .fxlast { display: none; }
+  .fxcard .fxacts .btn { flex: 1; padding: 0 6px; }
+  .fxcard.add { min-height: 120px; }
+  .fxacts2 { display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .fxacts2 .btn { padding: 0 8px; font-size: 13px; }
+  .fxrows { display: flex; flex-direction: column; }
+  .fxrow { display: flex; gap: 10px; align-items: flex-start; padding: 12px 0; border-bottom: 1px solid var(--rule); }
+  .fxrow:last-child { border-bottom: 0; }
+  /* Funds dialogs become bottom sheets on a phone. */
+  .modal.fxmodal { align-items: flex-end; padding: 40px 0 0; }
+  .fxmodal .slip, .fxmodal .sheet { border-radius: 20px 20px 0 0; max-width: none; }
+  .fxmodal .slip .slipstub { display: none; }
+  .fxmodal .slipbody { max-height: calc(100dvh - 40px); padding: 0 16px !important; gap: 16px; }
+  .fxmodal .slipfoot .hint { display: none; }
+  .fxmodal .slipfoot .wrap { width: 100%; display: grid; grid-template-columns: 1fr 2fr; }
+  .fxmodal .fxacctline { display: none; }
+  .fxmodal .slipin { font-size: 34px; }
+  .fxmodal .sheet { max-height: calc(100dvh - 40px); overflow-y: auto; padding: 20px 16px; }
+  .fxpick, .fxmove .fxpick { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fxmove { gap: 6px; }
+  .fxmove .fxopt { min-height: 48px; padding: 8px 10px 8px 14px; }
+  .fxsheet .h { font-size: 20px !important; }
 }

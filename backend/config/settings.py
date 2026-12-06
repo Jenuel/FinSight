@@ -53,6 +53,15 @@ DEBUG = env_flag('DEBUG', 'False')
 # Comma-separated list, e.g. "finsight.example.com,www.finsight.example.com".
 ALLOWED_HOSTS = env_list('ALLOWED_HOSTS')
 
+# On Render, trust the service's own onrender.com hostname without retyping it.
+# Render sets RENDER_EXTERNAL_HOSTNAME for web services, and its health check
+# sends that hostname as Host, so a typo in ALLOWED_HOSTS would otherwise fail
+# every health check and the deploy. This adds exactly one platform-assigned
+# name, never a wildcard; off Render the variable is unset and nothing changes.
+RENDER_EXTERNAL_HOSTNAME = os.getenv('RENDER_EXTERNAL_HOSTNAME', '')
+if RENDER_EXTERNAL_HOSTNAME and RENDER_EXTERNAL_HOSTNAME not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)
+
 
 # Application definition
 
@@ -75,6 +84,7 @@ INSTALLED_APPS = [
     'fx.apps.FxConfig',
     'investments.apps.InvestmentsConfig',
     'networth.apps.NetworthConfig',
+    'funds.apps.FundsConfig',
 ]
 
 # Every FX rate is quoted against this currency, and net worth is reported in
@@ -151,6 +161,20 @@ else:
 
 
 
+# Django admin. It is a password login, separate from Clerk, onto data from
+# every user, so production serves it only when asked to: set
+# ADMIN_ENABLED=True, and preferably also restrict /admin/ by IP at the
+# platform edge. Local development (DEBUG=True) has it on by default.
+ADMIN_ENABLED = env_flag('ADMIN_ENABLED', 'True' if DEBUG else 'False')
+
+# The admin's password login locks a username after this many failed
+# passwords, for this long (accounts/backends.py). Nothing else logs in with
+# a password: the API uses Clerk JWTs.
+AUTHENTICATION_BACKENDS = ['accounts.backends.LockoutModelBackend']
+ADMIN_LOGIN_MAX_FAILURES = int(os.getenv('ADMIN_LOGIN_MAX_FAILURES', '5'))
+ADMIN_LOGIN_LOCKOUT_SECONDS = int(os.getenv('ADMIN_LOGIN_LOCKOUT_SECONDS', '900'))
+
+
 # Password validation
 # https://docs.djangoproject.com/en/6.0/ref/settings/#auth-password-validators
 
@@ -210,17 +234,23 @@ CORS_ALLOWED_ORIGINS = env_list('CORS_ALLOWED_ORIGINS')
 # session cookies. Behind an HTTPS proxy (e.g. https://finsight-api.onrender.com) the
 # admin login form fails CSRF validation unless its origin is listed here.
 CSRF_TRUSTED_ORIGINS = env_list('CSRF_TRUSTED_ORIGINS')
+# The service's own https:// origin on Render (see RENDER_EXTERNAL_HOSTNAME above).
+RENDER_EXTERNAL_URL = os.getenv('RENDER_EXTERNAL_URL', '')
+if RENDER_EXTERNAL_URL and RENDER_EXTERNAL_URL not in CSRF_TRUSTED_ORIGINS:
+    CSRF_TRUSTED_ORIGINS.append(RENDER_EXTERNAL_URL)
 
 # Clerk JWT configuration
 CLERK_JWKS_URL = os.getenv('CLERK_JWKS_URL', '')
 
 # Expected 'iss' claim (e.g. https://your-app.clerk.accounts.dev). When set,
-# the issuer is verified on every token; leave blank to skip issuer checks.
+# the issuer is verified on every token. Required when DEBUG=False (below);
+# blank skips issuer checks, which only local development may do.
 CLERK_ISSUER = os.getenv('CLERK_ISSUER', '')
 
 # Allow-list for the 'azp' (authorized party) claim - typically your frontend
 # origin(s), comma-separated (e.g. http://localhost:3000,https://app.example.com).
-# When set, a token whose azp is not in this list is rejected.
+# When set, a token whose azp is missing or not in this list is rejected.
+# Required when DEBUG=False (below).
 CLERK_AUTHORIZED_PARTIES = env_list('CLERK_AUTHORIZED_PARTIES')
 
 # Django REST Framework configuration
@@ -231,6 +261,28 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
     ],
+    # Maps fund rule errors raised inside the ledger to 400 responses with a
+    # stable `code` (see config/exception_handler.py).
+    'EXCEPTION_HANDLER': 'config.exception_handler.exception_handler',
+    # Opt-in `?limit=`/`?offset=` paging on every list, and a cap on how many
+    # rows an unpaged list may return (config/pagination.py).
+    'DEFAULT_PAGINATION_CLASS': 'config.pagination.CappedLimitOffsetPagination',
+    # Sign-up is open, so "authenticated" means "anyone": without a limit one
+    # script could pin the three gunicorn workers on expensive requests or
+    # create records without end. `reports` covers net-worth and holdings,
+    # which value the user's whole ledger on every call (config/throttles.py).
+    # The counters live in the default cache, which is per process: with N
+    # workers the effective limit is up to N times these rates. That still
+    # bounds abuse; use a shared cache (Redis) if exact limits matter.
+    'DEFAULT_THROTTLE_CLASSES': [
+        'rest_framework.throttling.AnonRateThrottle',
+        'rest_framework.throttling.UserRateThrottle',
+    ],
+    'DEFAULT_THROTTLE_RATES': {
+        'anon': os.getenv('THROTTLE_ANON_RATE', '60/min'),
+        'user': os.getenv('THROTTLE_USER_RATE', '600/min'),
+        'reports': os.getenv('THROTTLE_REPORTS_RATE', '60/min'),
+    },
 }
 
 # Production hardening. A misconfigured production deploy should refuse to boot
@@ -245,6 +297,19 @@ if not DEBUG:
             'CLERK_JWKS_URL must be set when DEBUG=False, otherwise every '
             'authenticated request fails at runtime.'
         )
+    # Both checks are skipped when their setting is blank, so a forgotten env
+    # var would silently accept tokens from any issuer or any frontend.
+    if not CLERK_ISSUER:
+        raise ImproperlyConfigured(
+            'CLERK_ISSUER must be set when DEBUG=False (e.g. '
+            'https://your-app.clerk.accounts.dev), so tokens from another '
+            'issuer are rejected.'
+        )
+    if not CLERK_AUTHORIZED_PARTIES:
+        raise ImproperlyConfigured(
+            'CLERK_AUTHORIZED_PARTIES must be set when DEBUG=False: your '
+            'frontend origin(s), comma-separated, e.g. https://app.example.com.'
+        )
     if CORS_ALLOW_ALL_ORIGINS:
         raise ImproperlyConfigured(
             'CORS_ALLOW_ALL_ORIGINS must not be enabled when DEBUG=False. '
@@ -256,6 +321,12 @@ if not DEBUG:
     # Without this, SECURE_SSL_REDIRECT would redirect forever.
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     SECURE_SSL_REDIRECT = True
+    # The platform health check may reach the container over plain HTTP without
+    # X-Forwarded-Proto. Render counts any 3xx as healthy, so the redirect would
+    # report "healthy" without ever running the database check in the health
+    # view. The endpoint returns only {"status": ...}, and public traffic still
+    # arrives over HTTPS through the proxy.
+    SECURE_REDIRECT_EXEMPT = [r'^api/health/$']
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     SECURE_HSTS_SECONDS = 31536000  # 1 year

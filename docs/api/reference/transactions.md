@@ -29,7 +29,7 @@ Every change moves the account's stored `balance` in the same database transacti
 When totalling income and spending, leave out rows whose `transfer_role` is `out`, `in` or `trade`: they move money between accounts. `fee` rows are real spending.
 
 ## List transactions
-`GET /api/transactions/` returns all matching rows, newest `transaction_date` first (then newest `created_at`, then `id`). Without `limit` it returns a plain array of every match; with `limit` it returns one page (see [Paging](#paging)).
+`GET /api/transactions/` returns all matching rows, newest `transaction_date` first (then newest `created_at`, then `id`). Without `limit` it returns a plain array of every match, up to 1,000 rows (more is refused with `page_required`); with `limit` it returns one page (see [Paging](#paging)).
 
 | Query param | Matches |
 |---|---|
@@ -80,7 +80,7 @@ curl -s "$API/transactions/?account=3f6c2a1e-8b4d-4c2a-9e1f-0a7b5c3d2e10&transac
 ```
 
 ### Paging
-Send `limit` (and `offset`, default 0) to get one page instead of the whole list. A `limit` above 200 is cut to 200. A `limit` that isn't a positive whole number is ignored, and the plain array comes back. The page carries `totals` for **every** row matching the filters, not only the rows on the page. The totals cover income and spending in the base currency (PHP) at each row's date. Like `cashflow`, they leave out transfer and trade legs and adjustments. A row whose currency has no FX rate on or before its date is not converted. It is counted in `missing_rates` instead of being treated as 0.
+Send `limit` (and `offset`, default 0) to get one page instead of the whole list. A `limit` above 200 is cut to 200. A `limit` that isn't a positive whole number is ignored, and the plain array comes back. The page carries `totals` (leave them out with `totals=false`, e.g. when loading the whole history page by page) for **every** row matching the filters, not only the rows on the page. The totals cover income and spending in the base currency (PHP) at each row's date. Like `cashflow`, they leave out transfer and trade legs and adjustments. A row whose currency has no FX rate on or before its date is not converted. It is counted in `missing_rates` instead of being treated as 0.
 
 ```sh
 curl -s "$API/transactions/?limit=10&offset=0&transaction_type=expense&cashflow=true&search=lunch"   -H "Authorization: Bearer $TOKEN"
@@ -114,8 +114,7 @@ curl -s -X POST "$API/transactions/" -H "Authorization: Bearer $TOKEN" -H "Conte
 | 400 | `{"amount": ["Ensure that there are no more than 2 decimal places."]}` | e.g. `1.234` |
 | 400 | `{"transaction_type": ["\"refund\" is not a valid choice."]}` | |
 | 400 | `{"account": ["Condo Unit is not a cash account; it is valued manual, not by transactions."]}` | manual or investment account |
-| 400 | `{"account": ["You do not have permission to access this account."]}` | another user's account |
-| 400 | `{"account": ["Invalid pk \"…\" - object does not exist."]}` | unknown account |
+| 400 | `{"account": ["Invalid pk \"…\" - object does not exist."]}` | unknown account, or another user's |
 
 ## Get, update, delete a transaction
 | Request | Success | Notes |
@@ -188,7 +187,7 @@ curl -s -X POST "$API/transfers/" -H "Authorization: Bearer $TOKEN" -H "Content-
 | 400 | `{"detail": "Both accounts use the same currency, so the amounts must match. Record any fee separately."}` | |
 | 400 | `{"detail": "Amount must be greater than zero."}` / `"Amount received must be greater than zero."` / `"Fee cannot be negative."` | |
 | 400 | `{"to_account": ["Condo Unit is not a cash account."]}` | manual or investment account |
-| 400 | `{"from_account": ["Account not found."]}` | another user's account |
+| 400 | `{"from_account": ["Invalid pk \"…\" - object does not exist."]}` | unknown account, or another user's (same for `to_account`) |
 
 There is no `GET /api/transfers/`. To read one transfer, use `GET /api/transactions/?transfer_group={group}`.
 

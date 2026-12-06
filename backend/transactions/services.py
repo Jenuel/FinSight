@@ -20,6 +20,9 @@ from decimal import Decimal
 
 from django.db import transaction as db_transaction
 
+from accounts.models import Account
+from funds.errors import FundError
+from funds.services import FundPlan, ensure_can_spend
 from .models import Transaction
 
 TRANSFER_CATEGORY = 'Transfer'
@@ -39,11 +42,28 @@ def create_transfer(
     to_amount=None,
     fee=None,
     description='',
+    from_fund=None,
+    to_fund=None,
 ):
+    """
+    `from_fund` / `to_fund`: the pocket each leg uses on an account with funds
+    (None is Unassigned). The outgoing leg is a spend from `from_fund`, the fee
+    too; the incoming leg is a deposit to `to_fund`. There is no fund-to-fund
+    transfer across accounts: each leg only touches its own account's pockets.
+    """
     amount = Decimal(amount)
     fee = Decimal(fee) if fee else Decimal('0')
 
     if from_account.pk == to_account.pk:
+        if from_account.funds_enabled and from_account.funds_eligible:
+            # Money between two funds of one account is a move, which leaves
+            # the balance alone; a transfer would book an out and an in row.
+            raise FundError(
+                'transfer_within_account',
+                "Both sides are the same account, so this isn't a transfer. "
+                'Use Move money between funds instead.',
+                account=str(from_account.pk),
+            )
         raise TransferError('Choose two different accounts.')
     if from_account.user_id != to_account.user_id:
         raise TransferError('Both accounts must belong to you.')
@@ -75,8 +95,13 @@ def create_transfer(
     }
 
     with db_transaction.atomic():
+        # Check the source pocket covers the amount and the fee together, so
+        # the error names the whole shortfall rather than failing on the fee.
+        locked = Account.objects.select_for_update().get(pk=from_account.pk)
+        ensure_can_spend(locked, from_fund, amount + fee)
         rows = [
-            Transaction.objects.create(
+            _create(
+                FundPlan(pocket=from_fund),
                 account=from_account,
                 transaction_type='expense',
                 amount=amount,
@@ -84,7 +109,8 @@ def create_transfer(
                 transfer_role='out',
                 **common,
             ),
-            Transaction.objects.create(
+            _create(
+                FundPlan(pocket=to_fund),
                 account=to_account,
                 transaction_type='income',
                 amount=to_amount,
@@ -95,7 +121,8 @@ def create_transfer(
         ]
         if fee > 0:
             rows.append(
-                Transaction.objects.create(
+                _create(
+                    FundPlan(pocket=from_fund),
                     account=from_account,
                     transaction_type='expense',
                     amount=fee,
@@ -105,6 +132,13 @@ def create_transfer(
                 )
             )
     return group, rows
+
+
+def _create(plan, **fields):
+    row = Transaction(**fields)
+    row.fund_plan = plan
+    row.save()
+    return row
 
 
 def delete_transfer(user, group):

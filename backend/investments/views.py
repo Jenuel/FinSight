@@ -4,11 +4,13 @@ from decimal import Decimal
 from django.db.models import ProtectedError
 from django.utils import timezone
 from rest_framework import mixins, status, viewsets
-from rest_framework.decorators import api_view
+from rest_framework.decorators import api_view, throttle_classes
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
 
 from accounts.query_params import uuid_param
+from config.throttles import ReportsRateThrottle
 from fx.services import RateBook, base_currency, quantize_money
 from .models import Security, Price, InvestmentTransaction
 from .serializers import SecuritySerializer, PriceSerializer, InvestmentTransactionSerializer
@@ -108,6 +110,7 @@ class InvestmentTransactionViewSet(
 
 
 @api_view(['GET'])
+@throttle_classes([UserRateThrottle, ReportsRateThrottle])
 def holdings(request):
     """
     GET /api/holdings/?account=<id>&date=YYYY-MM-DD

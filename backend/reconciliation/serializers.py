@@ -1,8 +1,11 @@
 from rest_framework import serializers
+from accounts.fields import OwnedAccountField
 from .models import ReconciliationSession
 from transactions.serializers import AccountMinimalSerializer
 
 class ReconciliationSessionSerializer(serializers.ModelSerializer):
+    # Scoped to the caller's accounts: another user's id reads as missing.
+    account = OwnedAccountField()
     account_details = AccountMinimalSerializer(source='account', read_only=True)
 
     class Meta:
@@ -31,9 +34,6 @@ class ReconciliationSessionSerializer(serializers.ModelSerializer):
         ]
 
     def validate_account(self, value):
-        # IsAuthenticated is global, so there is always a user here.
-        if value.user != self.context['request'].user:
-            raise serializers.ValidationError("You do not have permission to access this account.")
         # A close may post an adjustment transaction, and transactions post
         # only to ledger accounts; a property or investment account has no
         # statement balance to reconcile anyway.

@@ -1,6 +1,20 @@
 from rest_framework import serializers
 
-from .models import iso_currency_validator
+from .models import Account, iso_currency_validator
+
+
+class OwnedAccountField(serializers.PrimaryKeyRelatedField):
+    """
+    An account id, looked up among the requesting user's accounts only.
+
+    Another user's id then fails exactly like an id that doesn't exist
+    (`Invalid pk "…" - object does not exist.`). Looking the id up among all
+    accounts and checking the owner afterwards gave a different message for
+    a foreign account, which confirmed to the caller that it exists.
+    """
+
+    def get_queryset(self):
+        return Account.objects.filter(user=self.context['request'].user)
 
 
 class CurrencyCodeField(serializers.CharField):

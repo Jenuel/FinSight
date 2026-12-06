@@ -24,7 +24,7 @@ The dates sampled ("points"):
 - **`week`**: each Sunday on or after `from` and before `to`, then `to`.
 - **`day`**: every day from `from` to `to`.
 
-At most **400 points** per request; use a wider interval for long ranges.
+At most **400 points** per request; a longer range is a `400` (`That range has more than 400 points; …`). Use a wider interval or a shorter range. The API stops counting at 401, so even a range over thousands of years is refused cheaply. This endpoint also has a tighter rate limit, 60 requests a minute per user ([limits](../security.md#rate-limiting)).
 
 ```sh
 curl -s "$API/net-worth/?from=2026-10-01&to=2026-12-03&interval=month" -H "Authorization: Bearer $TOKEN"

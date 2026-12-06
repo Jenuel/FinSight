@@ -1,7 +1,6 @@
 from rest_framework import serializers
 
-from accounts.fields import CurrencyCodeField
-from accounts.models import Account
+from accounts.fields import CurrencyCodeField, OwnedAccountField
 from .models import Security, Price, InvestmentTransaction
 
 
@@ -39,11 +38,6 @@ class SecuritySerializer(serializers.ModelSerializer):
 class OwnedSecurityField(serializers.PrimaryKeyRelatedField):
     def get_queryset(self):
         return Security.objects.filter(user=self.context['request'].user)
-
-
-class OwnedAccountField(serializers.PrimaryKeyRelatedField):
-    def get_queryset(self):
-        return Account.objects.filter(user=self.context['request'].user)
 
 
 class PriceSerializer(serializers.ModelSerializer):

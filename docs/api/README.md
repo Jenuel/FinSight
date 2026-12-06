@@ -65,7 +65,7 @@ Base path `/api/`. Every endpoint needs `Authorization: Bearer <token>` except `
 | GET, POST | `/api/reconciliations/` | list, open sessions | [reconciliations](reference/reconciliations.md) |
 | GET, PUT, PATCH, DELETE | `/api/reconciliations/{id}/` | one session | [reconciliations](reference/reconciliations.md) |
 | POST | `/api/reconciliations/{id}/close/` | close with the statement balance | [reconciliations](reference/reconciliations.md#close-a-session) |
-| — | `/admin/` | Django admin (staff login, not part of the API) | [security](security.md#django-admin) |
+| — | `/admin/` | Django admin (staff login, not part of the API; served only when `ADMIN_ENABLED` is on) | [security](security.md#django-admin) |
 
 `HEAD` works wherever `GET` does. `OPTIONS` works on every route and returns DRF's metadata, including field definitions for routes that accept a `POST`.
 
@@ -76,7 +76,7 @@ Base path `/api/`. Every endpoint needs `Authorization: Bearer <token>` except `
 - **Money and other decimals** are returned as **strings** (`"1250.00"`) so no precision is lost. Requests accept strings or numbers; send strings. Decimal limits, which return a `400` when exceeded: money 2 places, FX rates 8, quantities 8, unit and closing prices 6.
 - **Dates** are `YYYY-MM-DD`. **Timestamps** (`created_at`, `updated_at`, `closed_at`) are ISO 8601 in UTC with microseconds, for example `2026-12-03T06:15:42.318056Z`.
 - **"Today" is the UTC date** (`TIME_ZONE = 'UTC'`). Defaults that use it: `opened_on`, `transaction_date`, a trade's `date`, the date a reconciliation closes on, and the default `date` and `to` of holdings and net worth. In Manila (UTC+8), the server's "today" changes at 08:00 local time. `TODO: confirm` whether this is intended.
-- **Paging only on transactions.** Every list returns a plain JSON array of all the user's rows (holdings and net worth return an object). The one exception: `GET /api/transactions/` returns a page with totals when you send `limit`, and takes a `search` parameter ([transactions](reference/transactions.md#paging)). Each list has a fixed sort order, given in the reference. There is no sorting parameter.
+- **Paging.** Without `limit`, a list returns a plain JSON array of the user's rows, up to 1,000 (holdings and net worth return an object). A longer list is refused with `400` and `"code": "page_required"`: page through it instead. Every list takes `limit` (up to 200) and `offset` and then returns `{count, next, previous, results}`; pages are ordered with the row ID as the last tie-breaker, so they don't overlap. `GET /api/transactions/` pages also carry totals, and that list takes a `search` parameter ([transactions](reference/transactions.md#paging)). Each list has a fixed sort order, given in the reference. There is no sorting parameter.
 - **Filters** are exact-match query parameters, listed per endpoint. Unknown parameters are ignored. A malformed UUID or date in a filter is a `400` naming the parameter.
 - **Updates.** `PATCH` changes only the fields you send. `PUT` needs every required field. Read-only fields sent in a body are ignored, not rejected.
 - **Idempotency.** There are no idempotency keys. `POST` is not idempotent: retrying a transfer or trade after a network error can record it twice. A second `DELETE` of the same object returns `404`.
@@ -94,12 +94,12 @@ Every `TODO: confirm` in these docs, for the team to settle:
 
 1. **Server "today" is UTC.** Should defaults and the reconciliation close date use `Asia/Manila`? ([Conventions](#conventions))
 2. **Versioning.** Is a versioning and deprecation policy needed for outside consumers? ([above](#versioning-and-changelog-policy))
-3. **Rate limiting.** No throttling is configured. Is it needed? ([security](security.md#rate-limiting))
+3. **Rate limits.** Throttling is on with default rates (60/min anonymous, 600/min per user, 60/min for reports). Are those right for real use? ([security](security.md#rate-limiting))
 4. **`initial_balance` size.** It accepts 14 digits, but a ledger account's balance column holds 12. What happens on PostgreSQL when the value is over 9,999,999,999.99 (probably a `500`)? ([accounts](reference/accounts.md#create-an-account))
 5. **Negative valuations** are accepted. Are they intended, for example for an asset worth less than its loan? ([accounts](reference/accounts.md#valuations))
 6. **Exchange matching.** A security's `exchange` is case-sensitive in the duplicate check (`NYSEARCA` and `nysearca` are different). Intended? ([investments](reference/investments.md#securities))
 7. **Back-dated sells.** The oversell check counts only units held on the sell's own date, so a back-dated sell can leave a later sell short. Intended? ([investments](reference/investments.md#record-a-trade))
 8. **`userid`.** Accounts expose the internal user ID. Does any consumer need it? ([accounts](reference/accounts.md#fields))
 9. **Operations.** Is `verify_balances` scheduled anywhere, and is there monitoring or alerting beyond Render's health check? Neither is in the repository. ([operations](operations.md))
-10. **Django admin in production.** Is `/admin/` meant to be reachable on the public API host? ([security](security.md#django-admin))
+10. **Django admin in production.** Decided: production doesn't serve `/admin/` unless `ADMIN_ENABLED=True`, and failed logins lock a username. ([security](security.md#django-admin))
 11. **Email claim.** Clerk's default session token has no `email` claim, so stored user emails stay empty unless the Clerk instance adds one. Does production's? ([authentication](authentication.md#how-a-token-is-verified))

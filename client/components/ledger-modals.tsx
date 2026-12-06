@@ -4,11 +4,13 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { useFinance } from '@/lib/context';
 import { Account, DEFAULT_CATEGORIES, Transaction, TransactionType } from '@/lib/types';
 import { parseQuickLog } from '@/lib/quick-log-parser';
-import { currencySymbol, formatMoney, todayIso } from '@/lib/money';
+import { currencySymbol, formatMoney, subMoney, todayIso } from '@/lib/money';
 import { isLedgerAccount, isOrphanedTradeLeg } from '@/lib/ledger';
 import { amountInWords, categoryColor, categoryName, dayLabel, slipSerial, TabId } from '@/lib/design';
 import { CloseButton, ModalShell, Sheet } from '@/components/ui/modal';
 import { PathIcon, useAction, useConfirm, useToast } from '@/components/ui/bits';
+import { UNASSIGNED, apiFundId, fundIdIn, overspendFixes, pocketsOf, useFunds } from '@/lib/funds';
+import { FundBlock, FundPick, spendOpts } from '@/components/ui/funds';
 
 /**
  * Transaction dialogs shared by every page: quick log (N), the transaction slip
@@ -30,6 +32,12 @@ import { PathIcon, useAction, useConfirm, useToast } from '@/components/ui/bits'
  *   swap button             .rswap (design CSS transition)
  * New in the redesign (design motion): account / category / date dropdowns (.ddbtn,
  * .ddpop ddIn 160ms, .ddchev turn, .calday), receipt field dropdowns (.qfbtn).
+ *
+ * Funds (design: Funds page): on an account that has funds, a new withdrawal or
+ * deposit picks a fund (Unassigned if none) in the slip and the quick log, and
+ * spending more than a fund holds is blocked. Accounts without funds, and edits
+ * to existing entries, work exactly as before. The fund goes with the new
+ * transaction (`fundId`), and the server books it in the same write. See lib/funds.tsx.
  */
 
 interface TxDraft {
@@ -39,6 +47,8 @@ interface TxDraft {
     amount: number;
     description: string;
     date: string;
+    /** Fund for a new entry on an account with funds (Unassigned when absent). */
+    fundId?: string;
 }
 
 interface LedgerModals {
@@ -304,10 +314,13 @@ export function LedgerModalsProvider({ children, onGoTo }: { children: React.Rea
 // Quick log
 // ---------------------------------------------------------------------------
 
-type QField = 'type' | 'amt' | 'cat' | 'acct' | 'date' | 'desc';
+type QField = 'type' | 'amt' | 'cat' | 'acct' | 'date' | 'desc' | 'fund';
 type QOverrides = Partial<Record<QField, string>>;
 
 const MON3 = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "… fund Spend Money" in a quick log line, up to an "on Mon D" date or the end. */
+const FUND_PHRASE = /\s+fund\s+(.+?)(?=\s+on\s+[a-z]{3}\s+\d|\s*$)/i;
 
 function QuickLog({ open, viaHotkey, onClose, onFullForm }: {
     open: boolean;
@@ -316,6 +329,7 @@ function QuickLog({ open, viaHotkey, onClose, onFullForm }: {
     onFullForm: (draft: TxDraft) => void;
 }) {
     const { state, addTransaction } = useFinance();
+    const { fundsOf } = useFunds();
     const ledgerAccounts = useMemo(() => state.accounts.filter(isLedgerAccount), [state.accounts]);
     const { run, busy } = useAction();
     const say = useToast();
@@ -340,22 +354,44 @@ function QuickLog({ open, viaHotkey, onClose, onFullForm }: {
         return () => timers.forEach(clearTimeout);
     }, [open, viaHotkey]);
 
+    /**
+     * Parse a line, taking out a "fund <name>" phrase when it names a fund of
+     * the parsed account. Anything else reads exactly as it did before funds.
+     */
+    const parseLine = (text: string) => {
+        let fundTxt = '';
+        const stripped = text.replace(FUND_PHRASE, (_m, g: string) => { fundTxt = g.trim(); return ''; });
+        const plain = () => ({ p: parseQuickLog(text, ledgerAccounts), fund: null as string | null });
+        if (!fundTxt) return plain();
+        const p = parseQuickLog(stripped, ledgerAccounts);
+        if (!p.isValid) return plain();
+        const funds = fundsOf(p.accountId ?? ledgerAccounts[0]?.id ?? '');
+        const want = fundTxt.toLowerCase();
+        const hit = want === 'unassigned'
+            ? UNASSIGNED
+            : (funds.find((f) => f.name.toLowerCase() === want) ?? funds.find((f) => f.name.toLowerCase().startsWith(want)))?.id;
+        return hit ? { p, fund: hit } : plain();
+    };
+
     const merge = (text: string, o: QOverrides) => {
         if (!text.trim()) return null;
-        const p = parseQuickLog(text, ledgerAccounts);
+        const { p, fund: parsedFund } = parseLine(text);
         if (!p.isValid) return { ok: false as const, message: p.message };
         const type = (o.type as TransactionType | undefined) ?? p.type;
         const cats = DEFAULT_CATEGORIES.filter((c) => c.type === type).map((c) => c.id);
         let cat = o.cat ?? p.category;
         if (!cats.includes(cat)) cat = type === 'income' ? 'other-income' : 'other-expense';
         const abs = o.amt != null ? Math.abs(num(o.amt)) : Math.abs(p.amount);
+        const acct = o.acct ?? p.accountId ?? ledgerAccounts[0]?.id ?? '';
         return {
             ok: true as const,
             type,
             cats,
             cat,
             abs,
-            acct: o.acct ?? p.accountId ?? ledgerAccounts[0]?.id ?? '',
+            acct,
+            // A fund of another account (after the account was changed) falls back to Unassigned.
+            fund: fundIdIn(fundsOf(acct), o.fund ?? parsedFund),
             date: o.date ?? p.dateString ?? today,
             desc: o.desc != null ? o.desc.trim() || 'Quick Log' : p.description || 'Quick Log',
             parsedType: p.type,
@@ -367,7 +403,13 @@ function QuickLog({ open, viaHotkey, onClose, onFullForm }: {
     const typed = orig ?? line;
     const Q = merge(typed, qo);
     const account = Q?.ok ? state.accounts.find((a) => a.id === Q.acct) : undefined;
-    const qErr = !Q?.ok ? '' : !(Q.abs > 0) ? 'Enter an amount above zero.' : Q.abs > 1000000 ? "Amounts over 1,000,000 can't be quick-logged." : !account ? 'Pick an account.' : '';
+    // Funds of the chosen account: a Fund row shows only when it has some.
+    const qFunds = account ? fundsOf(account.id) : [];
+    const qPockets = account && qFunds.length ? pocketsOf(account.balance, qFunds) : [];
+    const qFund = Q?.ok ? qPockets.find((p) => p.id === Q.fund) : undefined;
+    const qFundShort = Boolean(Q?.ok && Q.type === 'expense' && qFund && Q.abs > qFund.balance);
+    const qErr = !Q?.ok ? '' : !(Q.abs > 0) ? 'Enter an amount above zero.' : Q.abs > 1000000 ? "Amounts over 1,000,000 can't be quick-logged." : !account ? 'Pick an account.'
+        : qFundShort && qFund ? `${qFund.name} only has ${formatMoney(qFund.balance, account.currency)}. Pick another fund, or move money in first.` : '';
     const canSave = Boolean(Q?.ok) && !qErr;
 
     const compose = (q: NonNullable<typeof Q> & { ok: true }) => {
@@ -375,7 +417,8 @@ function QuickLog({ open, viaHotkey, onClose, onFullForm }: {
         const desc = q.desc && q.desc !== 'Quick Log' ? ` ${q.desc.charAt(0).toLowerCase()}${q.desc.slice(1)}` : '';
         const date = q.date && q.date !== today ? ` on ${MON3[Number(q.date.slice(5, 7)) - 1]} ${Number(q.date.slice(8, 10))}` : '';
         const acc = state.accounts.find((a) => a.id === q.acct);
-        return `${q.type === 'income' ? '+' : ''}${amt}${desc} for ${categoryName(q.cat)} from ${acc?.name ?? ''}${date}`;
+        const fundName = q.fund === UNASSIGNED ? '' : fundsOf(q.acct).find((f) => f.id === q.fund)?.name;
+        return `${q.type === 'income' ? '+' : ''}${amt}${desc} for ${categoryName(q.cat)} from ${acc?.name ?? ''}${fundName ? ` fund ${fundName}` : ''}${date}`;
     };
 
     const applyQo = (o: QOverrides) => {
@@ -418,6 +461,8 @@ function QuickLog({ open, viaHotkey, onClose, onFullForm }: {
                 description: q.desc,
                 date: new Date(q.date).toISOString(),
                 tags: [],
+                // The server books the fund in the same write as the balance.
+                ...(qFunds.length ? { fundId: apiFundId(q.fund) } : {}),
             }),
             setSaveError,
             undefined,
@@ -431,7 +476,7 @@ function QuickLog({ open, viaHotkey, onClose, onFullForm }: {
 
     const full = () => {
         const draft: TxDraft = Q?.ok
-            ? { accountId: Q.acct, type: Q.type, category: Q.cat, amount: Q.abs, description: Q.desc === 'Quick Log' ? '' : Q.desc, date: Q.date }
+            ? { accountId: Q.acct, type: Q.type, category: Q.cat, amount: Q.abs, description: Q.desc === 'Quick Log' ? '' : Q.desc, date: Q.date, fundId: Q.fund }
             : blankDraft(ledgerAccounts[0]?.id || '');
         reset();
         onFullForm(draft);
@@ -473,7 +518,7 @@ function QuickLog({ open, viaHotkey, onClose, onFullForm }: {
                         ref={inputRef}
                         className="mono transition-all duration-200"
                         autoComplete="off"
-                        placeholder="250 lunch from e-wallet  ·  +4500 salary on Nov 30"
+                        placeholder="250 lunch from everyday savings fund spend money  ·  +4500 salary on Nov 30"
                         value={line}
                         onChange={(e) => { setLine(e.target.value); setQo({}); setOrig(null); setSaveError(null); }}
                         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } }}
@@ -536,6 +581,17 @@ function QuickLog({ open, viaHotkey, onClose, onFullForm }: {
                                             </button>
                                         </span>
                                     </div>
+                                    {account && qPockets.length > 0 && (
+                                        <div className="ln qrow">
+                                            <label className="mute" htmlFor="qf-fund">Fund</label>
+                                            <span className="qcell">
+                                                {undoBtn('fund')}
+                                                <select id="qf-fund" className={fld('fund')} value={Q.fund} onChange={(e) => setField('fund', e.target.value)}>
+                                                    {qPockets.map((p) => <option key={p.id} value={p.id}>{p.name} · {formatMoney(p.balance, account.currency)}</option>)}
+                                                </select>
+                                            </span>
+                                        </div>
+                                    )}
                                     <div className="ln qrow">
                                         <label className="mute" htmlFor="qf-date">Date</label>
                                         <span className="qcell">
@@ -634,7 +690,8 @@ function TransactionSlip({ id, initial, onClose, onDelete }: {
     onClose: () => void;
     onDelete: (id: string) => void;
 }) {
-    const { state, addTransaction, updateTransaction } = useFinance();
+    const { state, addTransaction, updateTransaction, moveFunds } = useFinance();
+    const { fundsOf } = useFunds();
     const ledgerAccounts = useMemo(() => state.accounts.filter(isLedgerAccount), [state.accounts]);
     const { run, busy } = useAction();
     const [form, setForm] = useState<TxDraft>(initial);
@@ -650,6 +707,32 @@ function TransactionSlip({ id, initial, onClose, onDelete }: {
     const isIncome = form.type === 'income';
     const today = todayIso();
     const yesterday = yesterdayIso();
+
+    // Funds: only a new entry on an account that has funds picks one.
+    const funds = account && !id ? fundsOf(account.id) : [];
+    const pockets = account && funds.length ? pocketsOf(account.balance, funds) : [];
+    const fundSel = fundIdIn(funds, form.fundId);
+    const selPocket = pockets.find((p) => p.id === fundSel);
+    const spend = form.type === 'expense' ? amount : 0;
+    const fundShort = selPocket && spend > selPocket.balance ? subMoney(spend, selPocket.balance) : 0;
+    const fundBlocked = Boolean(selPocket) && fundShort > 0;
+    const money = (n: number) => formatMoney(n, cur);
+    const fundFixes: { label: string; act: () => void }[] = [];
+    if (account && selPocket && fundBlocked) {
+        const { donor, enough } = overspendFixes(pockets, fundSel, spend, fundShort);
+        if (donor) {
+            fundFixes.push({
+                label: `Move ${money(fundShort)} in from ${donor.name}`,
+                act: () => void run(
+                    () => moveFunds({ accountId: account.id, fromFundId: apiFundId(donor.id), toFundId: apiFundId(fundSel), amount: fundShort }),
+                    setError,
+                    `${money(fundShort)} moved from ${donor.name} to ${selPocket.name}`,
+                    'Could not move the money.',
+                ),
+            });
+        }
+        if (enough) fundFixes.push({ label: `Use ${enough.name} instead`, act: () => setForm({ ...form, fundId: enough.id }) });
+    }
 
     const catUse: Record<string, number> = {};
     state.transactions.forEach((t) => { catUse[t.category] = (catUse[t.category] ?? 0) + 1; });
@@ -678,6 +761,7 @@ function TransactionSlip({ id, initial, onClose, onDelete }: {
         if (!(amount > 0)) return setError('Enter an amount above zero.');
         if (amount > 1000000) return setError("Couldn't save: amounts over 1,000,000 aren't accepted. Your entry is kept.");
         if (!account) return setError('Pick a cash account.');
+        if (fundBlocked || busy) return;
         const payload = {
             accountId: form.accountId,
             type: form.type,
@@ -687,7 +771,10 @@ function TransactionSlip({ id, initial, onClose, onDelete }: {
             date: new Date(form.date).toISOString(),
         };
         const ok = await run(
-            () => (id ? updateTransaction(id, payload) : addTransaction({ ...payload, tags: [] })),
+            () => (id
+                ? updateTransaction(id, payload)
+                // The server books the fund in the same write as the balance.
+                : addTransaction({ ...payload, tags: [], ...(funds.length ? { fundId: apiFundId(fundSel) } : {}) })),
             setError,
             id ? 'Changes saved' : 'Transaction saved',
             'Could not save the transaction.',
@@ -784,6 +871,22 @@ function TransactionSlip({ id, initial, onClose, onDelete }: {
                                     </>
                                 )}
                             </div>
+                            {pockets.length > 0 && (
+                                <div className="col" style={{ gap: 8 }}>
+                                    <div className="col" style={{ gap: 2 }}>
+                                        <span className="sliplbl">{isIncome ? 'Which fund gets it?' : 'Spend from which fund?'}</span>
+                                        <span className="hint">{isIncome ? 'Unassigned if you\'ll split it later.' : 'Unassigned if it isn\'t from a fund.'}</span>
+                                    </div>
+                                    <FundPick small label="Fund" opts={spendOpts(pockets, fundSel, spend, money)} onPick={(fundId) => setForm({ ...form, fundId })} />
+                                    {fundBlocked && selPocket && (
+                                        <FundBlock
+                                            title={`${selPocket.name} only has ${money(selPocket.balance)}`}
+                                            body={`This is ${money(fundShort)} more than it holds, and a fund can't go below zero.`}
+                                            fixes={fundFixes}
+                                        />
+                                    )}
+                                </div>
+                            )}
                             <div className="ddwrap">
                                 <span className="sliplbl" id="tf-cat-l">Category</span>
                                 <button className={`ddbtn ${dd === 'cat' ? 'open' : ''}`} aria-haspopup="listbox" aria-expanded={dd === 'cat'} aria-labelledby="tf-cat-l" onClick={toggle('cat')} style={{ '--c': form.category ? categoryColor(form.category) : 'var(--line)' } as React.CSSProperties}>
@@ -846,7 +949,7 @@ function TransactionSlip({ id, initial, onClose, onDelete }: {
                     <div>{id && <button className="btn link" style={{ color: 'var(--loss)' }} onClick={() => onDelete(id)}>Delete entry</button>}</div>
                     <div className="wrap">
                         <button className="btn ghost" onClick={onClose}>Cancel</button>
-                        <button className="btn slipgo" onClick={save} disabled={busy}>{busy ? 'Posting…' : id ? 'Save changes' : 'Post to passbook'}</button>
+                        <button className="btn slipgo" onClick={save} disabled={busy || fundBlocked}>{busy ? 'Posting…' : fundBlocked && selPocket ? `Not enough in ${selPocket.name}` : id ? 'Save changes' : 'Post to passbook'}</button>
                     </div>
                 </div>
             </div>

@@ -1,9 +1,11 @@
 from datetime import date
 
-from rest_framework.decorators import api_view
+from rest_framework.decorators import api_view, throttle_classes
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
 
+from config.throttles import ReportsRateThrottle
 from .services import net_worth_series
 
 INTERVALS = ('day', 'week', 'month')
@@ -19,6 +21,7 @@ def _parse_date(value, name):
 
 
 @api_view(['GET'])
+@throttle_classes([UserRateThrottle, ReportsRateThrottle])
 def net_worth(request):
     """
     GET /api/net-worth/?from=YYYY-MM-DD&to=YYYY-MM-DD&interval=month

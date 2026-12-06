@@ -16,7 +16,15 @@ Read this before changing auth, settings, serializers or anything that crosses u
 - Free text (`description`, `note`, `category`, `name`) is stored as sent and returned as JSON. Escaping it when rendering is the client's job (React does this by default).
 
 ## Rate limiting
-None. DRF throttling isn't configured, and nothing limits request rates or body sizes beyond Django's defaults (2.5 MB in memory for non-file bodies). An authenticated user can make unlimited requests, including the expensive `net-worth` and `holdings`. `TODO: confirm` whether throttling (for example DRF's `UserRateThrottle`) or a limit at the platform edge is wanted.
+DRF throttling is on (`REST_FRAMEWORK` in `backend/config/settings.py`). Over the limit, a request gets `429 Too Many Requests` with a `Retry-After` header.
+
+| Scope | Applies to | Default | Env var |
+|---|---|---|---|
+| `anon` | requests without a valid token, per IP | 60/min | `THROTTLE_ANON_RATE` |
+| `user` | every authenticated request, per user | 600/min | `THROTTLE_USER_RATE` |
+| `reports` | `net-worth` and `holdings`, per user, on top of `user` | 60/min | `THROTTLE_REPORTS_RATE` |
+
+`/api/health/` is exempt, so platform probes never get a `429`. Counters live in Django's default cache, which is per process, so with three gunicorn workers the effective limit is up to three times these rates. Use a shared cache such as Redis if exact limits matter. Body sizes are limited only by Django's default (2.5 MB in memory for non-file bodies).
 
 ## Secrets
 - `SECRET_KEY` has no fallback: the app refuses to start without it, because the old hard-coded default is public in git history. Render generates it (`generateValue: true`).
@@ -25,13 +33,15 @@ None. DRF throttling isn't configured, and nothing limits request rates or body 
 - `render.yaml` notes that a production database password was once stored in plaintext on a developer machine and must be rotated ([known issues](../known-issues.md)).
 
 ## Transport and headers (when `DEBUG=False`)
-- The settings refuse to start without `ALLOWED_HOSTS` and `CLERK_JWKS_URL`, or with `CORS_ALLOW_ALL_ORIGINS=True`.
+- The settings refuse to start without `ALLOWED_HOSTS`, `CLERK_JWKS_URL`, `CLERK_ISSUER` and `CLERK_AUTHORIZED_PARTIES`, or with `CORS_ALLOW_ALL_ORIGINS=True`.
 - HTTP redirects to HTTPS (`SECURE_SSL_REDIRECT`; TLS ends at the platform proxy, and `X-Forwarded-Proto` is trusted). HSTS is on for one year with subdomains and preload. Cookies are `Secure`. `X-Frame-Options: DENY` and `nosniff` are set.
 - CORS allows only the listed origins, without credentials. The API uses no cookies, so CSRF doesn't apply to it; only the admin form uses CSRF.
 - CI runs `manage.py check --deploy --fail-level WARNING` with production-like settings, so a weakened default fails the build.
 
 ## Django admin
-`/admin/` is mounted in every environment and uses Django's username and password login, for staff users only. Clerk-created users have no password and can't log in there. The admin can't edit `balance` or a transaction's transfer fields. For transactions, the bulk "delete selected" action is removed and deletes go through `delete()` one row at a time, so balances stay right. `TODO: confirm` whether the admin should be reachable on the public production host, or limited by IP, or turned off.
+`/admin/` uses Django's username and password login, for staff users only, onto every user's data. It is mounted only when `ADMIN_ENABLED` is on: by default with `DEBUG=True`, off in production (`render.yaml` and `docker-compose.prod.yml` set `False`). Turn it on only while you need it, ideally with `/admin/` limited by IP at the platform edge. Off, `/admin/` is a plain 404.
+
+The login locks a username after `ADMIN_LOGIN_MAX_FAILURES` (default 5) failed passwords for `ADMIN_LOGIN_LOCKOUT_SECONDS` (default 900), even if the next password is right (`accounts/backends.py`). The count is keyed on the username, since the client IP behind the proxy can't be trusted, and lives in the per-process cache, so with N workers a guesser gets up to N times the limit. Clerk-created users have no password and can't log in there. The admin can't edit `balance` or a transaction's transfer fields. For transactions, the bulk "delete selected" action is removed and deletes go through `delete()` one row at a time, so balances stay right.
 
 ## Known risks
 Found while writing these docs; each was reproduced against the running API. Fixes are tracked in [known issues](../known-issues.md).
@@ -39,7 +49,4 @@ Found while writing these docs; each was reproduced against the running API. Fix
 | Risk | Impact | Where |
 |---|---|---|
 | Clients can set `is_backdated` on any of their transactions | A client can hide its own rows from a reconciliation's expected balance (by design: it is the user's statement about the row) | `TransactionSerializer` |
-| `azp` is only checked when the token has an `azp` claim | A Clerk token without `azp`, from the same instance, is accepted from any origin | `ClerkJWTAuthentication` |
-| 401 messages include PyJWT's reason (`Invalid token: …`) | Minor information disclosure | `ClerkJWTAuthentication` |
-| No rate limiting | Resource exhaustion by an authenticated user | settings |
 | No audit log | Changes can't be traced after the fact | — |

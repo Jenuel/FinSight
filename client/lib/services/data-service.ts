@@ -18,6 +18,11 @@ import {
     StateKey,
     TransactionPage,
     TransactionQuery,
+    TransactionInput,
+    Fund,
+    FundInput,
+    FundMoveInput,
+    FundAllocation,
 } from '../types';
 
 export interface DataService {
@@ -36,7 +41,8 @@ export interface DataService {
     deleteAccount(id: string): Promise<void>;
 
     // Transactions
-    createTransaction(transaction: Omit<Transaction, 'id'>): Promise<Transaction>;
+    /** On an account with funds, `fundId`/`fundSplit` pick the pocket (Unassigned when left out). */
+    createTransaction(transaction: TransactionInput): Promise<Transaction>;
     updateTransaction(id: string, updates: Partial<Transaction>): Promise<Transaction>;
     deleteTransaction(id: string): Promise<void>;
 
@@ -65,6 +71,13 @@ export interface DataService {
     createReconciliation(input: ReconciliationInput): Promise<ReconciliationSession>;
     closeReconciliation(id: string, actualBalance: number): Promise<ReconciliationSession>;
     deleteReconciliation(id: string): Promise<void>;
+
+    // Funds: pockets inside one cash account. Every fund write keeps
+    // funds + Unassigned = balance, and refuses to take a pocket below zero.
+    createFund(input: FundInput): Promise<Fund>;
+    moveFunds(input: FundMoveInput): Promise<void>;
+    /** An account's fund ledger, newest first. */
+    listFundLedger(accountId: string): Promise<FundAllocation[]>;
 
     // Reports
     getNetWorthSeries(query?: NetWorthQuery): Promise<NetWorthSeries>;

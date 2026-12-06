@@ -44,7 +44,9 @@ Messages are written for end users ("Condo Unit is not a cash account."), and th
 | `500 Internal Server Error` | unhandled error | HTML (`Server Error (500)` in production) | report it; safe to retry reads |
 | `503 Service Unavailable` | health check only: database unreachable | `{"status": "unhealthy"}` | the platform should restart or replace the instance |
 
-The API does not return `403` for authentication problems, `409` for conflicts (duplicates are `400` on a field such as `date` or `symbol`), or `429` (there's no rate limiting).
+A request over a rate limit gets `429 Too Many Requests` with a `Retry-After` header (seconds) and `{"detail": "Request was throttled. Expected available in N seconds."}`; wait that long and retry ([limits](security.md#rate-limiting)).
+
+The API does not return `403` for authentication problems, or `409` for conflicts (duplicates are `400` on a field such as `date` or `symbol`).
 
 ## Common messages
 | Status | Message | Raised by |
@@ -53,7 +55,8 @@ The API does not return `403` for authentication problems, `409` for conflicts (
 | 400 | `"x" is not a valid choice.` | an enum field (`account_type`, `transaction_type`, `kind`, …) |
 | 400 | `Ensure that there are no more than N decimal places.` / `… N digits in total.` | decimal limits ([conventions](README.md#conventions)) |
 | 400 | `Ensure this value is greater than or equal to 0.01.` | transaction `amount` |
-| 400 | `Invalid pk "…" - object does not exist.` | a related ID that doesn't exist (or, on some fields, belongs to another user) |
+| 400 | `Invalid pk "…" - object does not exist.` | a related ID that doesn't exist or belongs to another user (the two are indistinguishable) |
+| 400 | `{"detail": "This list has more than 1000 rows. Page through it with ?limit= (up to 200) and ?offset=.", "code": "page_required"}` | an unpaged list over 1,000 rows ([paging](README.md#conventions)) |
 | 400 | `Currency must be a three-letter ISO 4217 code, e.g. PHP or USD.` | any `currency` |
 | 400 | `Date has wrong format. Use one of these formats instead: YYYY-MM-DD.` | any date field in a body |
 | 400 | `JSON parse error - …` (in `detail`) | malformed JSON body |

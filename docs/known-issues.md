@@ -21,6 +21,7 @@ Nothing known.
 - The Docker images (`client/Dockerfile`, both Compose files) have not been built or run. `npx next build --webpack` passes for `client/`, and the image builds the same app with `npm run build`.
 
 ## Security follow-up
+- The first commit (`83b8a1c`) hard-coded a `django-insecure-` Django `SECRET_KEY`, and the remote `frontend` branch still has it, with DEBUG, `ALLOWED_HOSTS=*` and open CORS as defaults. Confirm that no running environment uses that key, and delete or update the `frontend` branch so it can't be deployed.
 - `render.yaml` notes that the production database password was once stored in plaintext on a developer machine and should be rotated. Whether that was done can't be checked from the repo.
 
 ## Platform quirks (not bugs)

@@ -20,6 +20,12 @@ import {
     STATE_KEYS,
     TransactionPage,
     TransactionQuery,
+    TransactionInput,
+    Fund,
+    FundInput,
+    FundMoveInput,
+    FundAllocation,
+    FUND_COLORS,
 } from '../types';
 import { DataService, TokenGetter } from './data-service';
 import { parseDecimal, parseMoney, parseMoneyOrNull, toApiDecimal, toApiMoney } from '../money';
@@ -121,13 +127,40 @@ interface ApiReconciliation {
     status: ReconciliationSession['status']; created_at: string; closed_at: string | null;
 }
 
-interface ApiTransactionPage {
+interface ApiFund {
+    id: string; account: string; name: string; color: string; balance: Dec;
+    status: Fund['status']; sort_order: number; has_history: boolean;
+}
+interface ApiFundAllocation {
+    id: string; account: string; fund: string | null; fund_name: string; fund_color: string | null;
+    amount: Dec; balance_after: Dec; kind: FundAllocation['kind']; transaction: string | null;
+    group_id: string; seq: number; date: string; particulars: string;
+}
+
+// The API stores a fund colour by name ("green"); the UI draws it as hex.
+const FUND_HEX = new Map<string, string>(FUND_COLORS.map((c) => [c.key, c.hex]));
+const FUND_KEY = new Map<string, string>(FUND_COLORS.map((c) => [c.hex.toLowerCase(), c.key]));
+const fundHex = (key: string) => FUND_HEX.get(key) ?? FUND_COLORS[0].hex;
+const fundKey = (hex: string) => FUND_KEY.get(hex.toLowerCase()) ?? FUND_COLORS[0].key;
+
+interface ApiPage<T> {
     count: number;
     next: string | null;
     previous: string | null;
-    results: ApiTransaction[];
+    results: T[];
+}
+
+interface ApiTransactionPage extends ApiPage<ApiTransaction> {
     totals: { income: Dec; expense: Dec; net: Dec; missing_rates: number };
 }
+
+// The API's largest page (`max_limit` in backend/config/pagination.py). An
+// unpaged list is refused once it passes 1,000 rows, so every whole-list load
+// pages, at this size.
+const PAGE_SIZE = 200;
+// Pages fetched at once after the first, which gives the row count. Enough to
+// load a long ledger quickly without one load taking every gunicorn worker.
+const PAGE_CONCURRENCY = 3;
 
 type Payload = Record<string, unknown>;
 
@@ -214,6 +247,9 @@ export class ApiService implements DataService {
         if (typeof data === 'string') return data;
         if (Array.isArray(data)) return data.map(ApiService.readableError).join(' ');
         if (data && typeof data === 'object') {
+            // Fund rule errors are {"detail", "code", ...numbers for the UI}:
+            // the detail alone is the readable part.
+            if ('detail' in data) return ApiService.readableError((data as { detail: unknown }).detail);
             return Object.entries(data as Record<string, unknown>)
                 .map(([key, value]) => {
                     const text = ApiService.readableError(value);
@@ -298,6 +334,33 @@ export class ApiService implements DataService {
         return payload;
     }
 
+    private mapFund = (f: ApiFund): Fund => ({
+        id: f.id,
+        accountId: f.account,
+        name: f.name,
+        color: fundHex(f.color),
+        balance: parseMoney(f.balance),
+        status: f.status,
+        sortOrder: f.sort_order,
+        hasHistory: f.has_history,
+    });
+
+    private mapFundAllocation = (r: ApiFundAllocation): FundAllocation => ({
+        id: r.id,
+        accountId: r.account,
+        fundId: r.fund,
+        fundName: r.fund_name,
+        fundColor: r.fund_color === null ? null : fundHex(r.fund_color),
+        amount: parseMoney(r.amount),
+        balanceAfter: parseMoney(r.balance_after),
+        kind: r.kind,
+        transactionId: r.transaction,
+        groupId: r.group_id,
+        seq: r.seq,
+        date: r.date,
+        particulars: r.particulars,
+    });
+
     private mapFxRate = (r: ApiFxRate): FxRate => ({ id: r.id, date: r.date, currency: r.currency, rate: parseDecimal(r.rate) });
     private mapValuation = (v: ApiValuation): Valuation => ({
         id: v.id, accountId: v.account, date: v.date, value: parseMoney(v.value), note: v.note,
@@ -359,17 +422,51 @@ export class ApiService implements DataService {
 
     // --- Implementation ---
 
+    /**
+     * Every row of a list, loaded page by page. `endpoint` may carry its own
+     * query string (filters); `extra` adds parameters such as `totals=false`.
+     */
+    private async fetchAll<T>(endpoint: string, extra: Record<string, string> = {}): Promise<T[]> {
+        const pageUrl = (offset: number) => {
+            const [path, query = ''] = endpoint.split('?');
+            const params = new URLSearchParams(query);
+            for (const [key, value] of Object.entries(extra)) params.set(key, value);
+            params.set('limit', String(PAGE_SIZE));
+            params.set('offset', String(offset));
+            return `${path}?${params.toString()}`;
+        };
+
+        const first = await this.request<ApiPage<T>>(pageUrl(0));
+        const offsets: number[] = [];
+        for (let offset = PAGE_SIZE; offset < first.count; offset += PAGE_SIZE) offsets.push(offset);
+
+        const rest: T[][] = new Array(offsets.length);
+        let next = 0;
+        const worker = async () => {
+            while (next < offsets.length) {
+                const i = next++;
+                rest[i] = (await this.request<ApiPage<T>>(pageUrl(offsets[i]))).results;
+            }
+        };
+        await Promise.all(Array.from({ length: Math.min(PAGE_CONCURRENCY, offsets.length) }, worker));
+        return first.results.concat(...rest);
+    }
+
     /** Fetches one list and maps it, keyed by its FinanceState name. */
     private loaders: { [K in StateKey]: () => Promise<FinanceState[K]> } = {
-        accounts: async () => (await this.request<ApiAccount[]>('/accounts/')).map(this.mapAccountFromApi),
-        transactions: async () => (await this.request<ApiTransaction[]>('/transactions/')).map(this.mapTransactionFromApi),
-        fxRates: async () => (await this.request<ApiFxRate[]>('/fx-rates/')).map(this.mapFxRate),
-        valuations: async () => (await this.request<ApiValuation[]>('/valuations/')).map(this.mapValuation),
-        securities: async () => (await this.request<ApiSecurity[]>('/securities/')).map(this.mapSecurity),
-        prices: async () => (await this.request<ApiPrice[]>('/prices/')).map(this.mapPrice),
+        accounts: async () => (await this.fetchAll<ApiAccount>('/accounts/')).map(this.mapAccountFromApi),
+        // Totals are for the transactions page's own paged view; skipping them
+        // here saves the server a pass over the whole ledger per page.
+        transactions: async () =>
+            (await this.fetchAll<ApiTransaction>('/transactions/', { totals: 'false' })).map(this.mapTransactionFromApi),
+        fxRates: async () => (await this.fetchAll<ApiFxRate>('/fx-rates/')).map(this.mapFxRate),
+        valuations: async () => (await this.fetchAll<ApiValuation>('/valuations/')).map(this.mapValuation),
+        securities: async () => (await this.fetchAll<ApiSecurity>('/securities/')).map(this.mapSecurity),
+        prices: async () => (await this.fetchAll<ApiPrice>('/prices/')).map(this.mapPrice),
         investmentTransactions: async () =>
-            (await this.request<ApiInvestmentTransaction[]>('/investment-transactions/')).map(this.mapInvestmentTransaction),
-        reconciliations: async () => (await this.request<ApiReconciliation[]>('/reconciliations/')).map(this.mapReconciliation),
+            (await this.fetchAll<ApiInvestmentTransaction>('/investment-transactions/')).map(this.mapInvestmentTransaction),
+        reconciliations: async () => (await this.fetchAll<ApiReconciliation>('/reconciliations/')).map(this.mapReconciliation),
+        funds: async () => (await this.fetchAll<ApiFund>('/funds/')).map(this.mapFund),
     };
 
     async fetchState(parts: StateKey[] = STATE_KEYS): Promise<Partial<FinanceState>> {
@@ -421,8 +518,16 @@ export class ApiService implements DataService {
         await this.remove(`/accounts/${id}/`);
     }
 
-    async createTransaction(transactionData: Omit<Transaction, 'id'>): Promise<Transaction> {
-        const result = await this.post<ApiTransaction>('/transactions/', this.mapTransactionToApi(transactionData));
+    async createTransaction(transactionData: TransactionInput): Promise<Transaction> {
+        const payload = this.mapTransactionToApi(transactionData);
+        // Only sent when chosen: an account without funds refuses a fund id,
+        // and without one the money uses Unassigned.
+        if (transactionData.fundSplit) {
+            payload.fund_split = transactionData.fundSplit.map((p) => ({ fund: p.fundId, amount: toApiMoney(p.amount) }));
+        } else if (transactionData.fundId !== undefined) {
+            payload.fund = transactionData.fundId;
+        }
+        const result = await this.post<ApiTransaction>('/transactions/', payload);
         return this.mapTransactionFromApi(result);
     }
 
@@ -527,6 +632,30 @@ export class ApiService implements DataService {
 
     async deleteReconciliation(id: string): Promise<void> {
         await this.remove(`/reconciliations/${id}/`);
+    }
+
+    async createFund(f: FundInput): Promise<Fund> {
+        return this.mapFund(await this.post<ApiFund>('/funds/', {
+            account: f.accountId,
+            name: f.name,
+            color: fundKey(f.color),
+            starting_amount: toApiMoney(f.startingAmount),
+        }));
+    }
+
+    async moveFunds(m: FundMoveInput): Promise<void> {
+        await this.post('/funds/move/', {
+            account: m.accountId,
+            from_fund: m.fromFundId,
+            to_fund: m.toFundId,
+            amount: toApiMoney(m.amount),
+            note: m.note ?? '',
+        });
+    }
+
+    async listFundLedger(accountId: string): Promise<FundAllocation[]> {
+        const rows = await this.fetchAll<ApiFundAllocation>(`/fund-allocations/?account=${encodeURIComponent(accountId)}`);
+        return rows.map(this.mapFundAllocation);
     }
 
     async getNetWorthSeries(query: NetWorthQuery = {}): Promise<NetWorthSeries> {

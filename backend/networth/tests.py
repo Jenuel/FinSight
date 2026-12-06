@@ -1,5 +1,6 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal as D
+from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.urls import reverse
@@ -9,7 +10,7 @@ from rest_framework.test import APITestCase
 from accounts.models import Account, ValuationEntry
 from fx.models import FxRate
 from transactions.models import Transaction
-from .services import period_ends
+from .services import MAX_POINTS, iter_period_ends, period_ends
 
 
 class PeriodEndTests(APITestCase):
@@ -77,3 +78,39 @@ class NetWorthTests(APITestCase):
     def test_requires_auth(self):
         self.client.force_authenticate(user=None)
         self.assertEqual(self.get().status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_huge_range_is_refused_without_building_it(self):
+        # Years 1 to 9999 daily is 3.6 million dates; only MAX_POINTS + 1 may
+        # ever be generated before the request is refused.
+        generated = []
+
+        def counting(*args):
+            for day in iter_period_ends(*args):
+                generated.append(day)
+                yield day
+
+        with patch('networth.services.iter_period_ends', counting):
+            r = self.get(**{'from': '0001-01-01', 'to': '9999-12-30', 'interval': 'day'})
+        self.assertEqual(r.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(f'more than {MAX_POINTS} points', r.data['detail'])
+        self.assertEqual(len(generated), MAX_POINTS + 1)
+
+    def test_exactly_max_points_is_allowed(self):
+        start = date(2026, 1, 1)
+        end = start + timedelta(days=MAX_POINTS - 1)
+        r = self.get(**{'from': start.isoformat(), 'to': end.isoformat(), 'interval': 'day'})
+        self.assertEqual(r.status_code, status.HTTP_200_OK, r.data)
+        self.assertEqual(len(r.data['points']), MAX_POINTS)
+
+
+class PeriodEndLimitTests(APITestCase):
+    def test_last_representable_dates_do_not_overflow(self):
+        # Stepping past date.max raised OverflowError, an unhandled 500.
+        self.assertEqual(
+            period_ends(date(9999, 12, 30), date(9999, 12, 31), 'day'),
+            [date(9999, 12, 30), date(9999, 12, 31)],
+        )
+        weeks = period_ends(date(9999, 12, 1), date(9999, 12, 31), 'week')
+        self.assertEqual(weeks[-1], date(9999, 12, 31))
+        self.assertEqual(period_ends(date(9999, 11, 1), date(9999, 12, 31), 'month'),
+                         [date(9999, 11, 30), date(9999, 12, 31)])

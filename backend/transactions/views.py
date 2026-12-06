@@ -2,29 +2,28 @@ import uuid
 from collections import OrderedDict
 from decimal import Decimal
 
-from django.db.models import CharField, Q
+from django.db.models import CharField, Prefetch, Q
 from django.db.models.functions import Cast
 from rest_framework import viewsets, status, serializers
 from rest_framework.exceptions import ValidationError, NotFound
-from rest_framework.pagination import LimitOffsetPagination
 from rest_framework.response import Response
-from accounts.models import Account
+from accounts.fields import OwnedAccountField
 from accounts.query_params import date_param, uuid_param
+from config.pagination import CappedLimitOffsetPagination
+from funds.idempotency import run_once
+from funds.serializers import OwnedFundField
+from funds.services import live_allocations
 from .models import Transaction
 from .serializers import TransactionSerializer, rate_book_from_context
 from .services import create_transfer, delete_transfer, TransferError
 
-class TransactionPagination(LimitOffsetPagination):
+class TransactionPagination(CappedLimitOffsetPagination):
     """
-    Opt-in paging: only a request that sends `?limit=` gets a page.
-
-    Without `limit` the endpoint still returns the plain array of every row,
-    because the client's dashboard, analytics, reconciliation and export
-    compute over the whole history, and existing callers expect a plain list.
-    The transactions page sends `limit` and `offset` to load one page at a time.
+    Opt-in paging, as on every list (config/pagination.py): a request that
+    sends `?limit=` gets a page, one without gets the plain array, up to
+    MAX_UNPAGED_ROWS rows. A page also carries `totals` across every matching
+    row, unless the request sends `totals=false`.
     """
-    default_limit = None
-    max_limit = 200
 
     def get_paginated_response(self, data, totals=None):
         body = OrderedDict([
@@ -50,6 +49,9 @@ class TransactionViewSet(viewsets.ModelViewSet):
         # account_details; without it, listing N transactions costs N+1 queries.
         queryset = Transaction.objects.select_related('account').filter(
             account__user=self.request.user
+        ).prefetch_related(
+            # The fund chip on each row, without a query per transaction.
+            Prefetch('fund_allocations', queryset=live_allocations(), to_attr='live_fund_allocations')
         )
 
         # Query parameter filtering
@@ -117,6 +119,13 @@ class TransactionViewSet(viewsets.ModelViewSet):
         # order between pages; otherwise a row could show on two pages or none.
         return queryset.order_by('-transaction_date', '-created_at', '-id')
 
+    def create(self, request, *args, **kwargs):
+        # A repeated save with the same `request_id` records once.
+        return run_once(
+            request, 'transactions.create',
+            lambda: super(TransactionViewSet, self).create(request, *args, **kwargs),
+        )
+
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
         page = self.paginate_queryset(queryset)
@@ -124,7 +133,11 @@ class TransactionViewSet(viewsets.ModelViewSet):
             serializer = self.get_serializer(queryset, many=True)
             return Response(serializer.data)
         serializer = self.get_serializer(page, many=True)
-        return self.paginator.get_paginated_response(serializer.data, self._totals(queryset))
+        # Totals read every matching row, so a client loading the whole
+        # history page by page skips them rather than paying that per page.
+        wants_totals = request.query_params.get('totals', '').lower() not in ('false', '0', 'f')
+        totals = self._totals(queryset) if wants_totals else None
+        return self.paginator.get_paginated_response(serializer.data, totals)
 
     def _totals(self, queryset):
         """
@@ -173,27 +186,29 @@ class TransactionViewSet(viewsets.ModelViewSet):
 
 
 class TransferSerializer(serializers.Serializer):
-    from_account = serializers.PrimaryKeyRelatedField(queryset=Account.objects.all())
-    to_account = serializers.PrimaryKeyRelatedField(queryset=Account.objects.all())
+    # Scoped to the caller's accounts: another user's id reads as missing.
+    from_account = OwnedAccountField()
+    to_account = OwnedAccountField()
     amount = serializers.DecimalField(max_digits=12, decimal_places=2)
     to_amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
     fee = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
     date = serializers.DateField()
     description = serializers.CharField(required=False, allow_blank=True, default='')
+    # The pocket each leg uses on an account with funds; null or left out is
+    # Unassigned. The fee comes from the same pocket as the money sent.
+    from_fund = OwnedFundField(required=False, allow_null=True, default=None)
+    to_fund = OwnedFundField(required=False, allow_null=True, default=None)
 
-    def _owned(self, value):
-        if value.user != self.context['request'].user:
-            # Same message as a missing id: don't confirm another user's account exists.
-            raise serializers.ValidationError('Account not found.')
+    def _cash(self, value):
         if value.valuation_mode != 'ledger':
             raise serializers.ValidationError(f'{value.name} is not a cash account.')
         return value
 
     def validate_from_account(self, value):
-        return self._owned(value)
+        return self._cash(value)
 
     def validate_to_account(self, value):
-        return self._owned(value)
+        return self._cash(value)
 
 
 class TransferViewSet(viewsets.ViewSet):
@@ -203,6 +218,9 @@ class TransferViewSet(viewsets.ViewSet):
     """
 
     def create(self, request):
+        return run_once(request, 'transfers.create', lambda: self._create(request))
+
+    def _create(self, request):
         serializer = TransferSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -215,6 +233,8 @@ class TransferViewSet(viewsets.ViewSet):
                 fee=data.get('fee'),
                 on_date=data['date'],
                 description=data.get('description', ''),
+                from_fund=data['from_fund'],
+                to_fund=data['to_fund'],
             )
         except TransferError as exc:
             raise ValidationError({'detail': str(exc)})

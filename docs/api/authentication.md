@@ -38,11 +38,11 @@ The API has no refresh endpoint. Clerk's frontend SDK renews session tokens itse
 ## How a token is verified
 `ClerkJWTAuthentication` (`backend/accounts/authentication.py`) checks, in order:
 
-1. The header starts with `Bearer ` (case-sensitive). Anything else counts as no credentials.
-2. The signing key matches the token's `kid` in the key set at `CLERK_JWKS_URL`. The key set is cached per worker for 1 hour.
+1. The header starts with `Bearer ` (case-sensitive). Anything else counts as no credentials. A token longer than 4,096 characters is rejected before it is parsed.
+2. The signing key matches the token's `kid` in the key set at `CLERK_JWKS_URL`. The key set is cached per worker for 1 hour. An unknown `kid` refetches the key set at most once a minute (the fetch times out after 5 s), so junk `kid`s can't make the API call Clerk on every request.
 3. The signature is RS256 and the claims `exp` and `sub` are present; `exp` must be in the future. Audience (`aud`) is not checked.
-4. `iss` equals `CLERK_ISSUER`, when that variable is set.
-5. `azp` (the origin the token was issued for) is in `CLERK_AUTHORIZED_PARTIES`, when that variable is set **and** the token has an `azp` claim.
+4. `iss` equals `CLERK_ISSUER`. The variable is required when `DEBUG=False`; locally, leaving it empty skips this check.
+5. `azp` (the origin the token was issued for) is in `CLERK_AUTHORIZED_PARTIES`; a token without `azp` fails. The variable is required when `DEBUG=False`; locally, leaving it empty skips this check.
 6. The Django user with `username = sub` is found, or created on first use. If the token has an `email` claim, the stored email is updated to match it.
 
 Clerk's default session token has no `email` claim, so stored emails stay empty unless the Clerk instance adds that claim. `TODO: confirm` whether the production Clerk instance customises its session token. Nothing in the API depends on the email.
@@ -53,12 +53,8 @@ Every failure returns **`401 Unauthorized`** with `WWW-Authenticate: Bearer real
 | `detail` | Cause |
 |---|---|
 | `Authentication credentials were not provided.` | no `Authorization` header, or not in `Bearer <token>` form |
-| `Invalid token format.` | not a JWT |
 | `Token has expired.` | `exp` is in the past: get a fresh token and retry |
-| `Token issuer (iss) is not trusted.` | `iss` doesn't match `CLERK_ISSUER` (token from another Clerk instance) |
-| `Token 'azp' claim is not an authorized party.` | token issued for an origin not in `CLERK_AUTHORIZED_PARTIES` |
-| `Token is missing a required claim: …` | no `exp` or no `sub` |
-| `Invalid token: …` | bad signature, or another PyJWT failure (the reason follows) |
+| `Invalid token.` | anything else wrong with the token: not a JWT, too long, bad signature, wrong `iss`, missing or unlisted `azp`, no `exp` or `sub`. The reason is logged on the server, not returned, so a caller can't learn which check a forged token failed. |
 | `Unable to resolve the signing key from Clerk JWKS.` | key set unreachable, or no key matches `kid`; the server logs a warning |
 | `CLERK_JWKS_URL is not configured in Django settings.` | server misconfiguration (only possible with `DEBUG=True`) |
 
@@ -72,7 +68,7 @@ The API never returns `403` for a missing or bad token; it returns `401` so clie
 There are **no roles or permissions** in the API. Every authenticated user can do everything, but only to **their own data**:
 
 - Every list and detail query is filtered to the caller's rows (`get_queryset()` in each viewset). Another user's object returns **`404`**, the same as one that doesn't exist, so the API never confirms that an ID exists.
-- Writes that refer to an account or security check that it belongs to the caller. Depending on the endpoint, a foreign ID gets one of these `400` messages: `Account not found.`, `You do not have permission to access this account.`, `Security not found.`, or the same `Invalid pk "…" - object does not exist.` as an unknown ID. Exact messages are in the [reference](README.md#endpoint-index).
+- Writes that refer to an account, security or fund look the ID up among the caller's own rows only. A foreign ID gets the same `400 Invalid pk "…" - object does not exist.` as an unknown one, so a write never confirms that another user's ID exists.
 - A transaction's `reconciliation_session` is read-only, so it can't point at another user's session.
 
-The **Django admin** (`/admin/`) is separate. It uses Django's own username and password login with a session cookie, for users with `is_staff`, which you create with `createsuperuser`. Users created from Clerk tokens have no password and can't sign in there.
+The **Django admin** (`/admin/`) is separate. It uses Django's own username and password login with a session cookie, for users with `is_staff`, which you create with `createsuperuser`. Users created from Clerk tokens have no password and can't sign in there. Production serves it only with `ADMIN_ENABLED=True` (see [security](security.md#django-admin)).
