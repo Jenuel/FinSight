@@ -20,8 +20,16 @@ import {
     ReconciliationInput,
     TransactionPage,
     TransactionQuery,
+    TransactionInput,
+    Fund,
+    FundInput,
+    FundMoveInput,
+    FundAllocation,
+    FUND_ACCOUNT_TYPES,
 } from '../types';
 import { DataService } from './data-service';
+import * as localFunds from './local-funds';
+import { FundStore, syncTransaction, txSigned, unlinkTransaction } from './local-funds';
 import { cashflowInBase, classificationFor, isCashflow, isOrphanedTradeLeg, valuationModeFor } from '../ledger';
 import { fromCents, sumMoney, toCents, todayIso } from '../money';
 import { holdingsAsOf, netWorthSeries, positionsAsOf, withDerivedValues } from '../valuation';
@@ -33,9 +41,9 @@ function newId(prefix: string) {
 }
 
 /** Bring data saved by older versions up to the current shape. */
-function normalize(raw: Partial<FinanceState>): FinanceState {
-    const state: FinanceState = { ...EMPTY_STATE, categories: DEFAULT_CATEGORIES, ...raw };
-    for (const key of ['fxRates', 'valuations', 'securities', 'prices', 'investmentTransactions', 'reconciliations'] as const) {
+function normalize(raw: Partial<FundStore>): FundStore {
+    const state: FundStore = { ...EMPTY_STATE, categories: DEFAULT_CATEGORIES, fundAllocations: [], ...raw };
+    for (const key of ['fxRates', 'valuations', 'securities', 'prices', 'investmentTransactions', 'reconciliations', 'funds', 'fundAllocations'] as const) {
         if (!Array.isArray(state[key])) (state as unknown as Record<string, unknown[]>)[key] = [];
     }
     state.accounts = state.accounts.map((a) => {
@@ -63,9 +71,9 @@ function normalize(raw: Partial<FinanceState>): FinanceState {
     return state;
 }
 
-function getStorageDataSync(): FinanceState {
+function getStorageDataSync(): FundStore {
     if (typeof window === 'undefined') {
-        return { ...EMPTY_STATE, categories: DEFAULT_CATEGORIES };
+        return { ...EMPTY_STATE, categories: DEFAULT_CATEGORIES, fundAllocations: [] };
     }
 
     try {
@@ -77,10 +85,17 @@ function getStorageDataSync(): FinanceState {
         console.error('Error reading from localStorage:', error);
     }
 
-    return { ...EMPTY_STATE, categories: DEFAULT_CATEGORIES };
+    return { ...EMPTY_STATE, categories: DEFAULT_CATEGORIES, fundAllocations: [] };
 }
 
-function saveStorageDataSync(data: FinanceState): void {
+/** What the app sees: the stored data without the fund ledger (that is loaded per account). */
+function publicState(store: FundStore): FinanceState {
+    const { fundAllocations: _ledger, ...state } = store;
+    void _ledger;
+    return state;
+}
+
+function saveStorageDataSync(data: FinanceState & { fundAllocations?: localFunds.StoredAllocation[] }): void {
     if (typeof window === 'undefined') return;
 
     try {
@@ -223,6 +238,7 @@ export function generateMockData(): FinanceState {
         prices,
         investmentTransactions,
         reconciliations,
+        funds: [],
     };
 }
 
@@ -272,7 +288,7 @@ export class LocalStorageService implements DataService {
             return withDerivedValues(mockData);
         }
 
-        return withDerivedValues(existing);
+        return withDerivedValues(publicState(existing));
     }
 
     /**
@@ -349,6 +365,13 @@ export class LocalStorageService implements DataService {
             throw new Error('Currency cannot change once the account has activity.');
         }
         const type = updates.type ?? current.type;
+        const hasFunds = state.funds.some((f) => f.accountId === id && f.status === 'active');
+        if (updates.currency && updates.currency !== current.currency && hasFunds) {
+            throw new Error('Currency cannot change while the account has funds. Archive its funds first.');
+        }
+        if (!FUND_ACCOUNT_TYPES.includes(type) && hasFunds) {
+            throw new Error("Only savings, checking, e-wallet and cash accounts can have funds. Archive this account's funds before changing its type.");
+        }
         if (valuationModeFor(type) !== current.valuationMode && hasActivity) {
             throw new Error('An account with activity cannot change how it is valued. Create a new account instead.');
         }
@@ -370,6 +393,11 @@ export class LocalStorageService implements DataService {
 
     async deleteAccount(id: string): Promise<void> {
         const state = getStorageDataSync();
+        // Fund history can't be deleted with its account (FundAllocation PROTECTs it on the server).
+        if (state.fundAllocations.some((r) => r.accountId === id)) {
+            throw new Error("This account has fund history, so it can't be deleted.");
+        }
+        state.funds = state.funds.filter((f) => f.accountId !== id);
         state.accounts = state.accounts.filter(a => a.id !== id);
         state.transactions = state.transactions.filter(t => t.accountId !== id);
         state.valuations = state.valuations.filter(v => v.accountId !== id);
@@ -378,8 +406,9 @@ export class LocalStorageService implements DataService {
         saveStorageDataSync(state);
     }
 
-    async createTransaction(transactionData: Omit<Transaction, 'id'>): Promise<Transaction> {
+    async createTransaction(input: TransactionInput): Promise<Transaction> {
         const state = getStorageDataSync();
+        const { fundId, fundSplit, ...transactionData } = input;
         requireLedger(state, transactionData.accountId);
         const newTransaction: Transaction = {
             ...transactionData,
@@ -389,6 +418,7 @@ export class LocalStorageService implements DataService {
         };
         state.transactions.push(newTransaction);
         applyToBalance(state, newTransaction.accountId, newTransaction.type, newTransaction.amount, 1);
+        syncTransaction(state, newTransaction, newTransaction.accountId, 0, txSigned(newTransaction), { fundId, fundSplit });
         saveStorageDataSync(state);
         return newTransaction;
     }
@@ -408,6 +438,13 @@ export class LocalStorageService implements DataService {
         // Undo the old effect, apply the new one (handles amount, type and account changes).
         applyToBalance(state, old.accountId, old.type, old.amount, -1);
         applyToBalance(state, updated.accountId, updated.type, updated.amount, 1);
+        // Edits keep the pockets the row already had.
+        if (old.accountId === updated.accountId) {
+            syncTransaction(state, updated, updated.accountId, txSigned(old), txSigned(updated));
+        } else {
+            syncTransaction(state, updated, old.accountId, txSigned(old), 0);
+            syncTransaction(state, updated, updated.accountId, 0, txSigned(updated));
+        }
         state.transactions[index] = updated;
         saveStorageDataSync(state);
         return updated;
@@ -424,6 +461,8 @@ export class LocalStorageService implements DataService {
         }
         state.transactions = state.transactions.filter(t => t.id !== id);
         applyToBalance(state, transaction.accountId, transaction.type, transaction.amount, -1);
+        syncTransaction(state, transaction, transaction.accountId, txSigned(transaction), 0, undefined, true);
+        unlinkTransaction(state, transaction.id);
         saveStorageDataSync(state);
     }
 
@@ -452,6 +491,7 @@ export class LocalStorageService implements DataService {
         for (const r of rows) {
             state.transactions.push(r);
             applyToBalance(state, r.accountId, r.type, r.amount, 1);
+            syncTransaction(state, r, r.accountId, 0, txSigned(r));
         }
         saveStorageDataSync(state);
     }
@@ -459,7 +499,11 @@ export class LocalStorageService implements DataService {
     async deleteTransfer(group: string): Promise<void> {
         const state = getStorageDataSync();
         const rows = state.transactions.filter((t) => t.transferGroup === group && t.transferRole !== 'trade');
-        for (const r of rows) applyToBalance(state, r.accountId, r.type, r.amount, -1);
+        for (const r of rows) {
+            applyToBalance(state, r.accountId, r.type, r.amount, -1);
+            syncTransaction(state, r, r.accountId, txSigned(r), 0, undefined, true);
+            unlinkTransaction(state, r.id);
+        }
         state.transactions = state.transactions.filter((t) => !rows.includes(t));
         saveStorageDataSync(state);
     }
@@ -594,6 +638,7 @@ export class LocalStorageService implements DataService {
             };
             state.transactions.push(leg);
             applyToBalance(state, leg.accountId, leg.type, leg.amount, 1);
+            syncTransaction(state, leg, leg.accountId, 0, txSigned(leg));
             cashTransactionId = leg.id;
         }
 
@@ -636,6 +681,8 @@ export class LocalStorageService implements DataService {
             const leg = state.transactions.find((t) => t.id === trade.cashTransactionId);
             if (leg) {
                 applyToBalance(state, leg.accountId, leg.type, leg.amount, -1);
+                syncTransaction(state, leg, leg.accountId, txSigned(leg), 0, undefined, true);
+                unlinkTransaction(state, leg.id);
                 state.transactions = state.transactions.filter((t) => t.id !== leg.id);
             }
         }
@@ -700,6 +747,7 @@ export class LocalStorageService implements DataService {
             };
             state.transactions.push(adj);
             applyToBalance(state, adj.accountId, adj.type, adj.amount, 1);
+            syncTransaction(state, adj, adj.accountId, 0, txSigned(adj));
         }
         Object.assign(session, { periodEnd: end, expectedBalance: expected, actualBalance, variance, status: 'closed', closedAt: new Date().toISOString() });
         saveStorageDataSync(state);
@@ -710,6 +758,23 @@ export class LocalStorageService implements DataService {
         const state = getStorageDataSync();
         state.reconciliations = state.reconciliations.filter((r) => r.id !== id);
         saveStorageDataSync(state);
+    }
+
+    async createFund(input: FundInput): Promise<Fund> {
+        const state = getStorageDataSync();
+        const fund = localFunds.createFund(state, input);
+        saveStorageDataSync(state);
+        return fund;
+    }
+
+    async moveFunds(input: FundMoveInput): Promise<void> {
+        const state = getStorageDataSync();
+        localFunds.moveFunds(state, input);
+        saveStorageDataSync(state);
+    }
+
+    async listFundLedger(accountId: string): Promise<FundAllocation[]> {
+        return localFunds.fundLedger(getStorageDataSync(), accountId);
     }
 
     async getNetWorthSeries(query?: NetWorthQuery): Promise<NetWorthSeries> {

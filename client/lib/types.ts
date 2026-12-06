@@ -85,6 +85,94 @@ export interface Transaction {
     amountBase?: number | null;
 }
 
+/**
+ * Which fund a new transaction uses, on an account with funds (see the funds
+ * app). Left out, the money goes to or comes from Unassigned. Edits never send
+ * it: an edited row keeps the pockets it had.
+ */
+export interface FundChoice {
+    /** The fund that pays (money out) or receives (money in); null is Unassigned. */
+    fundId?: string | null;
+    /** A deposit split by hand; whatever the parts leave goes to Unassigned. */
+    fundSplit?: { fundId: string; amount: number }[];
+}
+
+/** What a client supplies to record a transaction. */
+export type TransactionInput = Omit<Transaction, 'id'> & FundChoice;
+
+/** The colours a fund can have: `key` is what the API stores, `hex` what the UI draws. */
+export const FUND_COLORS = [
+    { key: 'green', hex: '#0F7A5F', label: 'Green' },
+    { key: 'blue', hex: '#2A6699', label: 'Blue' },
+    { key: 'orange', hex: '#C2621A', label: 'Orange' },
+    { key: 'purple', hex: '#6A4FA8', label: 'Purple' },
+    { key: 'pink', hex: '#B0306A', label: 'Pink' },
+    { key: 'olive', hex: '#5C7A1F', label: 'Olive' },
+    { key: 'gold', hex: '#8A6A12', label: 'Gold' },
+] as const;
+
+/** Account types whose balance can be split into funds (Account.FUND_TYPES on the server). */
+export const FUND_ACCOUNT_TYPES: readonly AccountType[] = ['savings', 'checking', 'ewallet', 'cash'];
+
+/** A named pocket inside one cash account. Money in no fund is Unassigned, which is derived, never stored. */
+export interface Fund {
+    id: string;
+    accountId: string;
+    name: string;
+    /** A hex colour from FUND_COLORS. */
+    color: string;
+    /** In the account's currency. Never below zero. */
+    balance: number;
+    status: 'active' | 'archived';
+    sortOrder: number;
+    /** Money has moved through it, so it can only be archived, not deleted. */
+    hasHistory: boolean;
+}
+
+export interface FundInput {
+    accountId: string;
+    name: string;
+    /** A hex colour from FUND_COLORS. */
+    color: string;
+    /** Moved in from Unassigned when the fund starts. */
+    startingAmount: number;
+}
+
+/** A reallocation inside one account: the balance stays the same. null is Unassigned. */
+export interface FundMoveInput {
+    accountId: string;
+    fromFundId: string | null;
+    toFundId: string | null;
+    amount: number;
+    note?: string;
+}
+
+/**
+ * One row of an account's fund ledger: a signed amount added to (+) or taken
+ * from (-) one pocket. Rows of one action (both halves of a move, the parts of
+ * a split deposit) share `groupId`.
+ */
+export interface FundAllocation {
+    id: string;
+    accountId: string;
+    /** null is Unassigned. */
+    fundId: string | null;
+    fundName: string;
+    /** Hex colour; null for Unassigned. */
+    fundColor: string | null;
+    amount: number;
+    /** The pocket's balance right after this row. */
+    balanceAfter: number;
+    kind: 'transaction' | 'move' | 'opening' | 'correction';
+    transactionId: string | null;
+    groupId: string;
+    /** Write order on the account. */
+    seq: number;
+    /** YYYY-MM-DD */
+    date: string;
+    particulars: string;
+}
+
 export interface TransferInput {
     fromAccountId: string;
     toAccountId: string;
@@ -256,6 +344,8 @@ export interface FinanceState {
     prices: Price[];
     investmentTransactions: InvestmentTransaction[];
     reconciliations: ReconciliationSession[];
+    /** Every fund of every account, archived ones included. */
+    funds: Fund[];
 }
 
 /** One of the lists in FinanceState, for reloading only what a change touched. */
@@ -270,6 +360,7 @@ export const STATE_KEYS: StateKey[] = [
     'prices',
     'investmentTransactions',
     'reconciliations',
+    'funds',
 ];
 
 /** Filters for one page of the transaction list (LIST-10). */
@@ -308,6 +399,7 @@ export const EMPTY_STATE: FinanceState = {
     prices: [],
     investmentTransactions: [],
     reconciliations: [],
+    funds: [],
 };
 
 // Default categories

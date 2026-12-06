@@ -21,6 +21,10 @@ import {
     STATE_KEYS,
     TransactionPage,
     TransactionQuery,
+    TransactionInput,
+    FundInput,
+    FundMoveInput,
+    FundAllocation,
 } from './types';
 import { DataService, getDataService } from './services/data-service';
 import { ApiError, ApiErrorKind } from './services/api-service';
@@ -61,7 +65,8 @@ interface FinanceContextType {
     addAccount: (account: AccountInput) => Promise<void>;
     updateAccount: (id: string, updates: Partial<Account>) => Promise<void>;
     deleteAccount: (id: string) => Promise<void>;
-    addTransaction: (transaction: Omit<Transaction, 'id'>) => Promise<void>;
+    /** On an account with funds, `fundId`/`fundSplit` pick the pocket (Unassigned when left out). */
+    addTransaction: (transaction: TransactionInput) => Promise<void>;
     updateTransaction: (id: string, updates: Partial<Transaction>) => Promise<void>;
     deleteTransaction: (id: string) => Promise<void>;
     addTransfer: (transfer: TransferInput) => Promise<void>;
@@ -81,6 +86,12 @@ interface FinanceContextType {
     discardReconciliation: (id: string) => Promise<void>;
     getNetWorthSeries: (query?: NetWorthQuery) => Promise<NetWorthSeries>;
     getHoldings: (date?: string) => Promise<Holding[]>;
+    /** Start a fund, optionally with money from Unassigned. */
+    addFund: (input: FundInput) => Promise<void>;
+    /** Reallocate between two pockets of one account; the balance stays the same. */
+    moveFunds: (input: FundMoveInput) => Promise<void>;
+    /** An account's fund ledger, newest first. Depend on dataVersion to refetch after a change. */
+    listFundLedger: (accountId: string) => Promise<FundAllocation[]>;
 }
 
 const FinanceContext = createContext<FinanceContextType | undefined>(undefined);
@@ -180,9 +191,14 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         (q: TransactionQuery) => getDataService(stableGetToken).listTransactions(q),
         [stableGetToken],
     );
+    const listFundLedger = useCallback(
+        (accountId: string) => getDataService(stableGetToken).listFundLedger(accountId),
+        [stableGetToken],
+    );
 
-    // What each kind of change can alter (see mutate).
-    const LEDGER: StateKey[] = ['accounts', 'transactions'];
+    // What each kind of change can alter (see mutate). A balance change on an
+    // account with funds also moves a fund (or Unassigned), so it reloads funds.
+    const LEDGER: StateKey[] = ['accounts', 'transactions', 'funds'];
 
     const value: FinanceContextType = {
         state,
@@ -214,7 +230,10 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         startReconciliation: (r) => mutate('start reconciliation', ['reconciliations'], (s) => s.createReconciliation(r)),
         closeReconciliation: (id, actual) => mutate('close reconciliation', ['reconciliations', ...LEDGER], (s) => s.closeReconciliation(id, actual)),
         discardReconciliation: (id) => mutate('discard reconciliation', ['reconciliations'], (s) => s.deleteReconciliation(id)),
+        addFund: (f) => mutate('start fund', ['funds', 'accounts'], (s) => s.createFund(f)),
+        moveFunds: (m) => mutate('move between funds', ['funds'], (s) => s.moveFunds(m)),
         listTransactions,
+        listFundLedger,
         getNetWorthSeries,
         getHoldings,
     };
