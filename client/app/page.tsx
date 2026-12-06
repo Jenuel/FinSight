@@ -18,12 +18,25 @@ import { InvestmentsPage } from '@/components/pages/investments-page';
 import { AnalyticsPage } from '@/components/pages/analytics-page';
 import { DataPage } from '@/components/pages/data-page';
 import { ReconcilePage } from '@/components/pages/reconcile-page';
+import { FundsPage } from '@/components/pages/funds-page';
 
 export default function Home() {
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [isLocalLoggedIn, setIsLocalLoggedIn] = useState<boolean | null>(null);
   const [isGuestMode, setIsGuestMode] = useState<boolean>(false);
   const [localUserEmail, setLocalUserEmail] = useState<string>('');
+  // The Funds page belongs to the Accounts tab: it opens for one account and
+  // closes whenever the tab changes.
+  const [fundsFor, setFundsFor] = useState<string | null>(null);
+  const goTo = useCallback((tab: TabId) => {
+    setFundsFor(null);
+    setActiveTab(tab);
+  }, []);
+  const openFunds = useCallback((accountId: string) => {
+    setFundsFor(accountId);
+    setActiveTab('accounts');
+    window.scrollTo(0, 0);
+  }, []);
 
   const { isLoaded: isClerkLoaded, isSignedIn: isClerkSignedIn, email: clerkEmail, signOut: clerkSignOut } = useAppAuth();
 
@@ -106,10 +119,12 @@ export default function Home() {
     <FinanceProvider>
       <ToastProvider>
         <ConfirmProvider>
-          <LedgerModalsProvider onGoTo={setActiveTab}>
+          <LedgerModalsProvider onGoTo={goTo}>
             <AppShell
               activeTab={activeTab}
-              onTabChange={setActiveTab}
+              onTabChange={goTo}
+              fundsFor={fundsFor}
+              onOpenFunds={openFunds}
               userEmail={userEmail}
               isGuest={isGuestMode}
               onLogout={handleLogout}
@@ -124,12 +139,17 @@ export default function Home() {
 function AppShell({
   activeTab,
   onTabChange,
+  fundsFor,
+  onOpenFunds,
   userEmail,
   isGuest,
   onLogout: logout,
 }: {
   activeTab: TabId;
   onTabChange: (tab: TabId) => void;
+  /** The account whose Funds page is open, if any (inside the Accounts tab). */
+  fundsFor: string | null;
+  onOpenFunds: (accountId: string) => void;
   userEmail: string;
   isGuest: boolean;
   onLogout: () => void;
@@ -145,6 +165,7 @@ function AppShell({
     onYes: logout,
   }), [confirm, isGuest, logout]);
   const title = NAV.find((n) => n.id === activeTab)?.label ?? 'Dashboard';
+  const showingFunds = activeTab === 'accounts' && fundsFor !== null;
   // Rendered on the client only (this page is a client component behind auth).
   const [today] = useState(() => headerDate());
 
@@ -173,7 +194,9 @@ function AppShell({
       case 'dashboard':
         return <DashboardPage onTabChange={onTabChange} />;
       case 'accounts':
-        return <AccountsPage />;
+        return fundsFor
+          ? <FundsPage accountId={fundsFor} onBack={() => onTabChange('accounts')} />
+          : <AccountsPage onOpenFunds={onOpenFunds} />;
       case 'transactions':
         return <TransactionsPage />;
       case 'net-worth':
@@ -189,7 +212,7 @@ function AppShell({
       default:
         return <DashboardPage onTabChange={onTabChange} />;
     }
-  }, [activeTab, onTabChange, userEmail, isGuest, onLogout]);
+  }, [activeTab, onTabChange, fundsFor, onOpenFunds, userEmail, isGuest, onLogout]);
 
   return (
     // animate-fade-in on the app root (docs/motion.md).
@@ -199,24 +222,27 @@ function AppShell({
       <main style={{ flex: '999 1 560px', minWidth: 0, padding: '22px clamp(16px, 3vw, 40px) 64px', display: 'flex', flexDirection: 'column', gap: 22 }}>
         <StorageModeBanner isGuest={isGuest} />
 
-        <header style={{ display: 'flex', flexWrap: 'wrap', gap: '14px 24px', alignItems: 'flex-end', justifyContent: 'space-between' }}>
-          <div className="col" style={{ gap: 2 }}>
-            <p className="mono mute" style={{ fontSize: 12.5 }}>{today}</p>
-            <h1 className="h" style={{ fontSize: 'clamp(26px, 3vw, 34px)' }}>{title}</h1>
-          </div>
-          <div className="wrap" style={{ gap: 10 }}>
-            <button className="qltrig" onClick={() => openQuickLog()} aria-keyshortcuts="n" title="Quick log (press N)">
-              <span className="mono" style={{ fontWeight: 600, color: 'var(--acc)' }}>›</span>
-              <span className="mono mute">Quick log</span>
-              <kbd className="kbd">N</kbd>
-            </button>
-            <button className="btn" onClick={() => openNewTransaction()}>
-              <PathIcon d="M12 5v14M5 12h14" size={16} strokeWidth={2.4} />
-              New transaction
-            </button>
-            <button className="btn ghost" onClick={() => openTransfer()}>Transfer</button>
-          </div>
-        </header>
+        {/* The Funds page has its own header (account name, back link, actions). */}
+        {!showingFunds && (
+          <header style={{ display: 'flex', flexWrap: 'wrap', gap: '14px 24px', alignItems: 'flex-end', justifyContent: 'space-between' }}>
+            <div className="col" style={{ gap: 2 }}>
+              <p className="mono mute" style={{ fontSize: 12.5 }}>{today}</p>
+              <h1 className="h" style={{ fontSize: 'clamp(26px, 3vw, 34px)' }}>{title}</h1>
+            </div>
+            <div className="wrap" style={{ gap: 10 }}>
+              <button className="qltrig" onClick={() => openQuickLog()} aria-keyshortcuts="n" title="Quick log (press N)">
+                <span className="mono" style={{ fontWeight: 600, color: 'var(--acc)' }}>›</span>
+                <span className="mono mute">Quick log</span>
+                <kbd className="kbd">N</kbd>
+              </button>
+              <button className="btn" onClick={() => openNewTransaction()}>
+                <PathIcon d="M12 5v14M5 12h14" size={16} strokeWidth={2.4} />
+                New transaction
+              </button>
+              <button className="btn ghost" onClick={() => openTransfer()}>Transfer</button>
+            </div>
+          </header>
+        )}
 
         {/* Raw logout, not the confirming one: after an expired session the
             way forward is to sign in again, so there is nothing to confirm. */}

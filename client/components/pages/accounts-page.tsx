@@ -9,6 +9,7 @@ import { COVER_COLORS, ICONS, TYPE_GROUPS, TYPE_ICON, TYPE_LABELS, accountKind, 
 import { INSTITUTIONS, Institution, searchInstitutions } from '@/lib/institutions';
 import { CloseButton, ModalShell } from '@/components/ui/modal';
 import { ErrorNote, PathIcon, useAction, useToast } from '@/components/ui/bits';
+import { useFunds } from '@/lib/funds';
 
 const SLIP_CURRENCIES = ['PHP', 'USD', 'JPY', 'EUR'];
 
@@ -71,8 +72,9 @@ const parseAmount = (v: string) => {
  * animate-fade-in; dialogs use components/ui/modal.tsx.
  * Design motion on new elements: the preview book (.pbook float, hover tilt).
  */
-export function AccountsPage() {
+export function AccountsPage({ onOpenFunds }: { onOpenFunds?: (accountId: string) => void } = {}) {
     const { state, addAccount, updateAccount, deleteAccount } = useFinance();
+    const { fundsOf } = useFunds();
     const say = useToast();
     const { run, busy } = useAction();
     const [form, setForm] = useState<SlipForm | null>(null);
@@ -129,6 +131,7 @@ export function AccountsPage() {
                             const php = kind === 'inv' || kind === 'asset'
                                 ? (a.currentValueBase === null ? 'No FX rate yet' : formatMoney(a.currentValueBase))
                                 : a.currency === BASE_CURRENCY ? '' : a.currentValueBase === null ? 'No FX rate yet' : `≈ ${formatMoney(a.currentValueBase)}`;
+                            const nFunds = fundsOf(a.id).length;
                             return (
                                 // Row hover keeps client/'s card hover (group, all 200ms); the negative
                                 // margin keeps the design's spacing.
@@ -144,6 +147,12 @@ export function AccountsPage() {
                                         <span className={`mono ${a.balance < 0 ? 'loss' : ''}`} style={{ fontWeight: 600, fontSize: 15 }}>{native}</span>
                                         <span className="mono mute" style={{ fontSize: 12.5 }}>{php}</span>
                                     </div>
+                                    {/* Funds (design: Funds page) are offered on cash and bank accounts. */}
+                                    {kind === 'cash' && onOpenFunds && (
+                                        <button className={nFunds ? 'btn sm' : 'btn ghost sm'} onClick={() => onOpenFunds(a.id)}>
+                                            {nFunds ? `${nFunds} ${nFunds === 1 ? 'fund' : 'funds'}` : 'Set up funds'}
+                                        </button>
+                                    )}
                                     <button className="btn ghost sm" onClick={() => openEdit(a)}>Edit</button>
                                 </div>
                             );
