@@ -229,12 +229,14 @@ if RENDER_EXTERNAL_URL and RENDER_EXTERNAL_URL not in CSRF_TRUSTED_ORIGINS:
 CLERK_JWKS_URL = os.getenv('CLERK_JWKS_URL', '')
 
 # Expected 'iss' claim (e.g. https://your-app.clerk.accounts.dev). When set,
-# the issuer is verified on every token; leave blank to skip issuer checks.
+# the issuer is verified on every token. Required when DEBUG=False (below);
+# blank skips issuer checks, which only local development may do.
 CLERK_ISSUER = os.getenv('CLERK_ISSUER', '')
 
 # Allow-list for the 'azp' (authorized party) claim - typically your frontend
 # origin(s), comma-separated (e.g. http://localhost:3000,https://app.example.com).
-# When set, a token whose azp is not in this list is rejected.
+# When set, a token whose azp is missing or not in this list is rejected.
+# Required when DEBUG=False (below).
 CLERK_AUTHORIZED_PARTIES = env_list('CLERK_AUTHORIZED_PARTIES')
 
 # Django REST Framework configuration
@@ -261,6 +263,19 @@ if not DEBUG:
         raise ImproperlyConfigured(
             'CLERK_JWKS_URL must be set when DEBUG=False, otherwise every '
             'authenticated request fails at runtime.'
+        )
+    # Both checks are skipped when their setting is blank, so a forgotten env
+    # var would silently accept tokens from any issuer or any frontend.
+    if not CLERK_ISSUER:
+        raise ImproperlyConfigured(
+            'CLERK_ISSUER must be set when DEBUG=False (e.g. '
+            'https://your-app.clerk.accounts.dev), so tokens from another '
+            'issuer are rejected.'
+        )
+    if not CLERK_AUTHORIZED_PARTIES:
+        raise ImproperlyConfigured(
+            'CLERK_AUTHORIZED_PARTIES must be set when DEBUG=False: your '
+            'frontend origin(s), comma-separated, e.g. https://app.example.com.'
         )
     if CORS_ALLOW_ALL_ORIGINS:
         raise ImproperlyConfigured(

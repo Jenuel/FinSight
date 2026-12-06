@@ -1,3 +1,4 @@
+import base64
 from unittest.mock import patch
 
 import jwt
@@ -7,7 +8,7 @@ from django.test import TestCase, override_settings
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.test import APIRequestFactory
 
-from accounts.authentication import ClerkJWTAuthentication
+from accounts.authentication import MAX_TOKEN_LENGTH, ClerkJWTAuthentication
 
 ISSUER = "https://example.clerk.accounts.dev"
 FRONTEND = "http://localhost:3000"
@@ -47,9 +48,8 @@ class ClerkJWTAuthenticationTests(TestCase):
         )
         mock_client_factory = patcher.start()
         self.addCleanup(patcher.stop)
-        mock_client_factory.return_value.get_signing_key_from_jwt.return_value = (
-            _FakeSigningKey()
-        )
+        self.jwks_client = mock_client_factory.return_value
+        self.jwks_client.get_signing_key_from_jwt.return_value = _FakeSigningKey()
 
     def _authenticate(self, token):
         request = self.factory.get(
@@ -78,3 +78,45 @@ class ClerkJWTAuthenticationTests(TestCase):
     def test_missing_authorization_header_returns_none(self):
         request = self.factory.get("/api/accounts/")
         self.assertIsNone(self.auth.authenticate(request))
+
+    def test_token_without_azp_rejected(self):
+        # Clerk puts azp on browser session tokens; one without it was minted
+        # for something else and must not authenticate here.
+        with self.assertRaises(AuthenticationFailed):
+            self._authenticate(_make_token(azp=None))
+
+    def test_rejection_reason_is_not_echoed(self):
+        with self.assertRaises(AuthenticationFailed) as caught:
+            self._authenticate(_make_token(iss="https://evil.example.com"))
+        self.assertEqual(str(caught.exception.detail), "Invalid token.")
+
+    def test_expired_token_says_so(self):
+        with self.assertRaises(AuthenticationFailed) as caught:
+            self._authenticate(_make_token(exp=1))
+        self.assertEqual(str(caught.exception.detail), "Token has expired.")
+
+    def test_oversized_token_rejected_before_any_parsing(self):
+        with self.assertRaises(AuthenticationFailed):
+            self._authenticate("a" * (MAX_TOKEN_LENGTH + 1))
+        self.jwks_client.get_signing_key_from_jwt.assert_not_called()
+
+    def test_decoder_crash_is_a_401_not_a_500(self):
+        # Deeply nested JSON in a token made PyJWT 2.13 raise RecursionError,
+        # which escaped as an unhandled 500. Any such error must end as a 401.
+        self.jwks_client.get_signing_key_from_jwt.side_effect = RecursionError
+        with self.assertRaises(AuthenticationFailed):
+            self._authenticate(_make_token())
+
+
+class NestedTokenTests(TestCase):
+    """The real decoder, no mocks: a hostile token small enough for a header."""
+
+    @override_settings(CLERK_JWKS_URL="http://127.0.0.1:9/jwks.json")
+    def test_deeply_nested_header_is_rejected_as_401(self):
+        # Fails while decoding the header, before any JWKS fetch is attempted.
+        nested = base64.urlsafe_b64encode(b"[" * 3000).rstrip(b"=").decode()
+        request = APIRequestFactory().get(
+            "/api/accounts/", HTTP_AUTHORIZATION=f"Bearer {nested}.e30.c2ln"
+        )
+        with self.assertRaises(AuthenticationFailed):
+            ClerkJWTAuthentication().authenticate(request)

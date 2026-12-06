@@ -25,7 +25,7 @@ None. DRF throttling isn't configured, and nothing limits request rates or body 
 - `render.yaml` notes that a production database password was once stored in plaintext on a developer machine and must be rotated ([known issues](../known-issues.md)).
 
 ## Transport and headers (when `DEBUG=False`)
-- The settings refuse to start without `ALLOWED_HOSTS` and `CLERK_JWKS_URL`, or with `CORS_ALLOW_ALL_ORIGINS=True`.
+- The settings refuse to start without `ALLOWED_HOSTS`, `CLERK_JWKS_URL`, `CLERK_ISSUER` and `CLERK_AUTHORIZED_PARTIES`, or with `CORS_ALLOW_ALL_ORIGINS=True`.
 - HTTP redirects to HTTPS (`SECURE_SSL_REDIRECT`; TLS ends at the platform proxy, and `X-Forwarded-Proto` is trusted). HSTS is on for one year with subdomains and preload. Cookies are `Secure`. `X-Frame-Options: DENY` and `nosniff` are set.
 - CORS allows only the listed origins, without credentials. The API uses no cookies, so CSRF doesn't apply to it; only the admin form uses CSRF.
 - CI runs `manage.py check --deploy --fail-level WARNING` with production-like settings, so a weakened default fails the build.
@@ -39,7 +39,5 @@ Found while writing these docs; each was reproduced against the running API. Fix
 | Risk | Impact | Where |
 |---|---|---|
 | Clients can set `is_backdated` on any of their transactions | A client can hide its own rows from a reconciliation's expected balance (by design: it is the user's statement about the row) | `TransactionSerializer` |
-| `azp` is only checked when the token has an `azp` claim | A Clerk token without `azp`, from the same instance, is accepted from any origin | `ClerkJWTAuthentication` |
-| 401 messages include PyJWT's reason (`Invalid token: …`) | Minor information disclosure | `ClerkJWTAuthentication` |
 | No rate limiting | Resource exhaustion by an authenticated user | settings |
 | No audit log | Changes can't be traced after the fact | — |

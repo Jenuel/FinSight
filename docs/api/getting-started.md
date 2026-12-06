@@ -59,8 +59,8 @@ Read by `backend/config/settings.py` from the process environment, then from `ba
 | `CORS_ALLOWED_ORIGINS` | comma-separated origins allowed to call the API from a browser | in production, yes (the web app's origin) | empty | `https://app.example.com` |
 | `CSRF_TRUSTED_ORIGINS` | origins trusted for the Django admin's login form behind HTTPS; on Render, `RENDER_EXTERNAL_URL` is added automatically | only for the admin | empty | `https://api.example.com` |
 | `CLERK_JWKS_URL` | Clerk key set used to verify tokens | **when `DEBUG=False`**; without it every authenticated request fails | empty | `https://your-app.clerk.accounts.dev/.well-known/jwks.json` |
-| `CLERK_ISSUER` | expected `iss` claim; when empty, the issuer isn't checked | recommended in production | empty | `https://your-app.clerk.accounts.dev` |
-| `CLERK_AUTHORIZED_PARTIES` | comma-separated allowed `azp` origins; when empty, `azp` isn't checked | recommended in production | empty | `https://app.example.com` |
+| `CLERK_ISSUER` | expected `iss` claim; when empty, the issuer isn't checked | **when `DEBUG=False`**; the app refuses to start without it | empty | `https://your-app.clerk.accounts.dev` |
+| `CLERK_AUTHORIZED_PARTIES` | comma-separated allowed `azp` origins; a token without `azp` is rejected; when empty, `azp` isn't checked | **when `DEBUG=False`**; the app refuses to start without it | empty | `https://app.example.com` |
 | `DATABASE_URL` | database connection URL; wins over `DB_*` | in production, yes | — (falls back to `DB_*`, then SQLite) | `postgresql://USER:PASSWORD@HOST:5432/postgres?sslmode=require` |
 | `DB_HOST` | Postgres host; when set (and `DATABASE_URL` isn't), Postgres is built from the `DB_*` vars | no | — | `db.example.com` |
 | `DB_NAME` | Postgres database | no | `postgres` | `postgres` |

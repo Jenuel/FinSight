@@ -38,11 +38,11 @@ The API has no refresh endpoint. Clerk's frontend SDK renews session tokens itse
 ## How a token is verified
 `ClerkJWTAuthentication` (`backend/accounts/authentication.py`) checks, in order:
 
-1. The header starts with `Bearer ` (case-sensitive). Anything else counts as no credentials.
-2. The signing key matches the token's `kid` in the key set at `CLERK_JWKS_URL`. The key set is cached per worker for 1 hour.
+1. The header starts with `Bearer ` (case-sensitive). Anything else counts as no credentials. A token longer than 4,096 characters is rejected before it is parsed.
+2. The signing key matches the token's `kid` in the key set at `CLERK_JWKS_URL`. The key set is cached per worker for 1 hour. An unknown `kid` refetches the key set at most once a minute (the fetch times out after 5 s), so junk `kid`s can't make the API call Clerk on every request.
 3. The signature is RS256 and the claims `exp` and `sub` are present; `exp` must be in the future. Audience (`aud`) is not checked.
-4. `iss` equals `CLERK_ISSUER`, when that variable is set.
-5. `azp` (the origin the token was issued for) is in `CLERK_AUTHORIZED_PARTIES`, when that variable is set **and** the token has an `azp` claim.
+4. `iss` equals `CLERK_ISSUER`. The variable is required when `DEBUG=False`; locally, leaving it empty skips this check.
+5. `azp` (the origin the token was issued for) is in `CLERK_AUTHORIZED_PARTIES`; a token without `azp` fails. The variable is required when `DEBUG=False`; locally, leaving it empty skips this check.
 6. The Django user with `username = sub` is found, or created on first use. If the token has an `email` claim, the stored email is updated to match it.
 
 Clerk's default session token has no `email` claim, so stored emails stay empty unless the Clerk instance adds that claim. `TODO: confirm` whether the production Clerk instance customises its session token. Nothing in the API depends on the email.
@@ -53,12 +53,8 @@ Every failure returns **`401 Unauthorized`** with `WWW-Authenticate: Bearer real
 | `detail` | Cause |
 |---|---|
 | `Authentication credentials were not provided.` | no `Authorization` header, or not in `Bearer <token>` form |
-| `Invalid token format.` | not a JWT |
 | `Token has expired.` | `exp` is in the past: get a fresh token and retry |
-| `Token issuer (iss) is not trusted.` | `iss` doesn't match `CLERK_ISSUER` (token from another Clerk instance) |
-| `Token 'azp' claim is not an authorized party.` | token issued for an origin not in `CLERK_AUTHORIZED_PARTIES` |
-| `Token is missing a required claim: …` | no `exp` or no `sub` |
-| `Invalid token: …` | bad signature, or another PyJWT failure (the reason follows) |
+| `Invalid token.` | anything else wrong with the token: not a JWT, too long, bad signature, wrong `iss`, missing or unlisted `azp`, no `exp` or `sub`. The reason is logged on the server, not returned, so a caller can't learn which check a forged token failed. |
 | `Unable to resolve the signing key from Clerk JWKS.` | key set unreachable, or no key matches `kid`; the server logs a warning |
 | `CLERK_JWKS_URL is not configured in Django settings.` | server misconfiguration (only possible with `DEBUG=True`) |
 

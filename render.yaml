@@ -59,9 +59,10 @@ services:
       - key: CSRF_TRUSTED_ORIGINS
         sync: false
 
-      # Clerk. CLERK_JWKS_URL is required when DEBUG=False (settings enforce it).
-      # CLERK_ISSUER enables `iss` verification; CLERK_AUTHORIZED_PARTIES should
-      # be your Vercel origin so tokens minted for another frontend are rejected.
+      # Clerk. All three are required when DEBUG=False: settings refuse to boot
+      # without them. CLERK_ISSUER enables `iss` verification;
+      # CLERK_AUTHORIZED_PARTIES is your Vercel origin, so tokens minted for
+      # another frontend (or without an `azp` claim) are rejected.
       - key: CLERK_JWKS_URL
         sync: false
       - key: CLERK_ISSUER

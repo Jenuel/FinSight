@@ -24,9 +24,10 @@ Login gating lives in `client/app/page.tsx`: Clerk's signed-in state in API mode
 
 ## Backend
 - `ClerkJWTAuthentication` (`backend/accounts/authentication.py`) reads `Authorization: Bearer <token>`:
-  1. fetches the signing key from `CLERK_JWKS_URL` (cached `PyJWKClient`, 1 h)
+  1. fetches the signing key from `CLERK_JWKS_URL` (cached `PyJWKClient`, 1 h; an unknown `kid` refetches at most once a minute; tokens over 4,096 characters are rejected first)
   2. verifies RS256 signature, `exp` and `sub`; `iss` when `CLERK_ISSUER` is set
-  3. checks `azp` against `CLERK_AUTHORIZED_PARTIES` when both are present
+  3. checks `azp` against `CLERK_AUTHORIZED_PARTIES` when that is set; a token without `azp` fails
+  - any failure is a 401 saying only `Invalid token.` (or `Token has expired.`); the reason goes to the server log
   4. gets or creates a Django `User` with `username = sub`, syncing the email claim
 - No `Authorization` header → no user → 401 from the global `IsAuthenticated` (the class sets `WWW-Authenticate: Bearer realm="api"` so DRF doesn't downgrade to 403).
 - `CLERK_JWKS_URL` is required when `DEBUG=False`; settings refuse to boot without it.
@@ -38,5 +39,5 @@ Login gating lives in `client/app/page.tsx`: Clerk's signed-in state in API mode
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | client (public) | required in API mode |
 | `CLERK_SECRET_KEY` | client server-side | used by `clerkMiddleware()` |
 | `CLERK_JWKS_URL` | backend | key set for verification |
-| `CLERK_ISSUER` | backend | enables `iss` check |
-| `CLERK_AUTHORIZED_PARTIES` | backend | allowed `azp` origins: must include the web app's origin (e.g. `http://localhost:3001`) |
+| `CLERK_ISSUER` | backend | enables `iss` check; required when `DEBUG=False` |
+| `CLERK_AUTHORIZED_PARTIES` | backend | allowed `azp` origins: must include the web app's origin (e.g. `http://localhost:3001`); required when `DEBUG=False` |

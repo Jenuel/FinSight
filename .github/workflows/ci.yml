@@ -73,6 +73,8 @@ jobs:
           CORS_ALLOW_ALL_ORIGINS: "False"
           CORS_ALLOWED_ORIGINS: https://finsight.vercel.app
           CLERK_JWKS_URL: https://example.clerk.accounts.dev/.well-known/jwks.json
+          CLERK_ISSUER: https://example.clerk.accounts.dev
+          CLERK_AUTHORIZED_PARTIES: https://finsight.vercel.app
           SECRET_KEY: ci-only-secret-key-long-enough-and-random-enough-to-pass-w009
         run: uv run python manage.py check --deploy --fail-level WARNING
 
