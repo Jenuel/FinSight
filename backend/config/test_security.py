@@ -5,6 +5,7 @@ user's record exists.
 """
 import bz2
 import uuid
+from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.urls import reverse
@@ -96,3 +97,42 @@ class ForeignIdTests(APITestCase):
         body = {'date': '2026-01-01', 'value': '100.00'}
         self.assert_same_error(reverse('valuation-list'), 'account', body, self.foreign_house.pk)
 
+
+class ListCapTests(APITestCase):
+    """Unpaged lists are capped; paged lists stay complete and in a stable order."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='lister', password='p')
+        self.client.force_authenticate(user=self.user)
+
+    def test_unpaged_list_over_the_cap_is_refused(self):
+        for i in range(4):
+            Account.objects.create(user=self.user, name=f'A{i}', account_type='cash')
+        with patch('config.pagination.MAX_UNPAGED_ROWS', 3):
+            response = self.client.get(reverse('account-list'))
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.json()['code'], 'page_required')
+
+    def test_unpaged_list_at_the_cap_is_the_plain_array(self):
+        for i in range(3):
+            Account.objects.create(user=self.user, name=f'A{i}', account_type='cash')
+        with patch('config.pagination.MAX_UNPAGED_ROWS', 3):
+            response = self.client.get(reverse('account-list'))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.json()), 3)
+
+    def test_pages_over_tied_ordering_cover_every_row_once(self):
+        # Accounts order by name alone; every one here has the same name.
+        ids = {str(Account.objects.create(user=self.user, name='Same', account_type='cash').pk) for _ in range(7)}
+        seen = []
+        for offset in range(0, 8, 2):
+            page = self.client.get(reverse('account-list'), {'limit': 2, 'offset': offset}).json()
+            seen += [row['id'] for row in page['results']]
+        self.assertEqual(sorted(seen), sorted(ids))
+
+    def test_transaction_pages_can_skip_totals(self):
+        account = Account.objects.create(user=self.user, name='Cash', account_type='cash')
+        Transaction.objects.create(account=account, transaction_type='expense', amount='1.00')
+        url = reverse('transaction-list')
+        self.assertIn('totals', self.client.get(url, {'limit': 10}).json())
+        self.assertNotIn('totals', self.client.get(url, {'limit': 10, 'totals': 'false'}).json())

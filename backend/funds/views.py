@@ -19,7 +19,6 @@ from django.shortcuts import get_object_or_404
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
-from rest_framework.pagination import LimitOffsetPagination
 from rest_framework.response import Response
 
 from accounts.models import Account
@@ -173,19 +172,13 @@ class FundViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gen
         })
 
 
-class FundLedgerPagination(LimitOffsetPagination):
-    """Opt-in paging, as for transactions: without `?limit=` the whole ledger comes back as a plain array."""
-    default_limit = None
-    max_limit = 200
-
-
 class FundAllocationViewSet(viewsets.ReadOnlyModelViewSet):
     """
     The fund ledger, newest first. Filters: `account`, `fund` (an id, or
-    `unassigned`), `group_id`, `transaction`, `kind`.
+    `unassigned`), `group_id`, `transaction`, `kind`. Paged like every list
+    (config/pagination.py).
     """
     serializer_class = FundAllocationSerializer
-    pagination_class = FundLedgerPagination
 
     def get_queryset(self):
         queryset = FundAllocation.objects.select_related('fund', 'transaction').filter(

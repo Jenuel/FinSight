@@ -6,10 +6,10 @@ from django.db.models import CharField, Prefetch, Q
 from django.db.models.functions import Cast
 from rest_framework import viewsets, status, serializers
 from rest_framework.exceptions import ValidationError, NotFound
-from rest_framework.pagination import LimitOffsetPagination
 from rest_framework.response import Response
 from accounts.fields import OwnedAccountField
 from accounts.query_params import date_param, uuid_param
+from config.pagination import CappedLimitOffsetPagination
 from funds.idempotency import run_once
 from funds.serializers import OwnedFundField
 from funds.services import live_allocations
@@ -17,17 +17,13 @@ from .models import Transaction
 from .serializers import TransactionSerializer, rate_book_from_context
 from .services import create_transfer, delete_transfer, TransferError
 
-class TransactionPagination(LimitOffsetPagination):
+class TransactionPagination(CappedLimitOffsetPagination):
     """
-    Opt-in paging: only a request that sends `?limit=` gets a page.
-
-    Without `limit` the endpoint still returns the plain array of every row,
-    because the client's dashboard, analytics, reconciliation and export
-    compute over the whole history, and existing callers expect a plain list.
-    The transactions page sends `limit` and `offset` to load one page at a time.
+    Opt-in paging, as on every list (config/pagination.py): a request that
+    sends `?limit=` gets a page, one without gets the plain array, up to
+    MAX_UNPAGED_ROWS rows. A page also carries `totals` across every matching
+    row, unless the request sends `totals=false`.
     """
-    default_limit = None
-    max_limit = 200
 
     def get_paginated_response(self, data, totals=None):
         body = OrderedDict([
@@ -137,7 +133,11 @@ class TransactionViewSet(viewsets.ModelViewSet):
             serializer = self.get_serializer(queryset, many=True)
             return Response(serializer.data)
         serializer = self.get_serializer(page, many=True)
-        return self.paginator.get_paginated_response(serializer.data, self._totals(queryset))
+        # Totals read every matching row, so a client loading the whole
+        # history page by page skips them rather than paying that per page.
+        wants_totals = request.query_params.get('totals', '').lower() not in ('false', '0', 'f')
+        totals = self._totals(queryset) if wants_totals else None
+        return self.paginator.get_paginated_response(serializer.data, totals)
 
     def _totals(self, queryset):
         """

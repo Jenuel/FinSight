@@ -250,6 +250,9 @@ REST_FRAMEWORK = {
     # Maps fund rule errors raised inside the ledger to 400 responses with a
     # stable `code` (see config/exception_handler.py).
     'EXCEPTION_HANDLER': 'config.exception_handler.exception_handler',
+    # Opt-in `?limit=`/`?offset=` paging on every list, and a cap on how many
+    # rows an unpaged list may return (config/pagination.py).
+    'DEFAULT_PAGINATION_CLASS': 'config.pagination.CappedLimitOffsetPagination',
     # Sign-up is open, so "authenticated" means "anyone": without a limit one
     # script could pin the three gunicorn workers on expensive requests or
     # create records without end. `reports` covers net-worth and holdings,

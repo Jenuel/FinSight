@@ -143,13 +143,24 @@ const FUND_KEY = new Map<string, string>(FUND_COLORS.map((c) => [c.hex.toLowerCa
 const fundHex = (key: string) => FUND_HEX.get(key) ?? FUND_COLORS[0].hex;
 const fundKey = (hex: string) => FUND_KEY.get(hex.toLowerCase()) ?? FUND_COLORS[0].key;
 
-interface ApiTransactionPage {
+interface ApiPage<T> {
     count: number;
     next: string | null;
     previous: string | null;
-    results: ApiTransaction[];
+    results: T[];
+}
+
+interface ApiTransactionPage extends ApiPage<ApiTransaction> {
     totals: { income: Dec; expense: Dec; net: Dec; missing_rates: number };
 }
+
+// The API's largest page (`max_limit` in backend/config/pagination.py). An
+// unpaged list is refused once it passes 1,000 rows, so every whole-list load
+// pages, at this size.
+const PAGE_SIZE = 200;
+// Pages fetched at once after the first, which gives the row count. Enough to
+// load a long ledger quickly without one load taking every gunicorn worker.
+const PAGE_CONCURRENCY = 3;
 
 type Payload = Record<string, unknown>;
 
@@ -411,18 +422,51 @@ export class ApiService implements DataService {
 
     // --- Implementation ---
 
+    /**
+     * Every row of a list, loaded page by page. `endpoint` may carry its own
+     * query string (filters); `extra` adds parameters such as `totals=false`.
+     */
+    private async fetchAll<T>(endpoint: string, extra: Record<string, string> = {}): Promise<T[]> {
+        const pageUrl = (offset: number) => {
+            const [path, query = ''] = endpoint.split('?');
+            const params = new URLSearchParams(query);
+            for (const [key, value] of Object.entries(extra)) params.set(key, value);
+            params.set('limit', String(PAGE_SIZE));
+            params.set('offset', String(offset));
+            return `${path}?${params.toString()}`;
+        };
+
+        const first = await this.request<ApiPage<T>>(pageUrl(0));
+        const offsets: number[] = [];
+        for (let offset = PAGE_SIZE; offset < first.count; offset += PAGE_SIZE) offsets.push(offset);
+
+        const rest: T[][] = new Array(offsets.length);
+        let next = 0;
+        const worker = async () => {
+            while (next < offsets.length) {
+                const i = next++;
+                rest[i] = (await this.request<ApiPage<T>>(pageUrl(offsets[i]))).results;
+            }
+        };
+        await Promise.all(Array.from({ length: Math.min(PAGE_CONCURRENCY, offsets.length) }, worker));
+        return first.results.concat(...rest);
+    }
+
     /** Fetches one list and maps it, keyed by its FinanceState name. */
     private loaders: { [K in StateKey]: () => Promise<FinanceState[K]> } = {
-        accounts: async () => (await this.request<ApiAccount[]>('/accounts/')).map(this.mapAccountFromApi),
-        transactions: async () => (await this.request<ApiTransaction[]>('/transactions/')).map(this.mapTransactionFromApi),
-        fxRates: async () => (await this.request<ApiFxRate[]>('/fx-rates/')).map(this.mapFxRate),
-        valuations: async () => (await this.request<ApiValuation[]>('/valuations/')).map(this.mapValuation),
-        securities: async () => (await this.request<ApiSecurity[]>('/securities/')).map(this.mapSecurity),
-        prices: async () => (await this.request<ApiPrice[]>('/prices/')).map(this.mapPrice),
+        accounts: async () => (await this.fetchAll<ApiAccount>('/accounts/')).map(this.mapAccountFromApi),
+        // Totals are for the transactions page's own paged view; skipping them
+        // here saves the server a pass over the whole ledger per page.
+        transactions: async () =>
+            (await this.fetchAll<ApiTransaction>('/transactions/', { totals: 'false' })).map(this.mapTransactionFromApi),
+        fxRates: async () => (await this.fetchAll<ApiFxRate>('/fx-rates/')).map(this.mapFxRate),
+        valuations: async () => (await this.fetchAll<ApiValuation>('/valuations/')).map(this.mapValuation),
+        securities: async () => (await this.fetchAll<ApiSecurity>('/securities/')).map(this.mapSecurity),
+        prices: async () => (await this.fetchAll<ApiPrice>('/prices/')).map(this.mapPrice),
         investmentTransactions: async () =>
-            (await this.request<ApiInvestmentTransaction[]>('/investment-transactions/')).map(this.mapInvestmentTransaction),
-        reconciliations: async () => (await this.request<ApiReconciliation[]>('/reconciliations/')).map(this.mapReconciliation),
-        funds: async () => (await this.request<ApiFund[]>('/funds/')).map(this.mapFund),
+            (await this.fetchAll<ApiInvestmentTransaction>('/investment-transactions/')).map(this.mapInvestmentTransaction),
+        reconciliations: async () => (await this.fetchAll<ApiReconciliation>('/reconciliations/')).map(this.mapReconciliation),
+        funds: async () => (await this.fetchAll<ApiFund>('/funds/')).map(this.mapFund),
     };
 
     async fetchState(parts: StateKey[] = STATE_KEYS): Promise<Partial<FinanceState>> {
@@ -610,7 +654,7 @@ export class ApiService implements DataService {
     }
 
     async listFundLedger(accountId: string): Promise<FundAllocation[]> {
-        const rows = await this.request<ApiFundAllocation[]>(`/fund-allocations/?account=${encodeURIComponent(accountId)}`);
+        const rows = await this.fetchAll<ApiFundAllocation>(`/fund-allocations/?account=${encodeURIComponent(accountId)}`);
         return rows.map(this.mapFundAllocation);
     }
 
