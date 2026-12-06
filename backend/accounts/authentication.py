@@ -29,6 +29,20 @@ JWKS_FETCH_TIMEOUT_SECONDS = 5
 
 INVALID_TOKEN = "Invalid token."
 
+# Longest exception message written to the log. A token is at most 4 KB, so a
+# message quoting part of it could otherwise fill a log line with junk.
+MAX_LOGGED_MESSAGE_LENGTH = 200
+
+
+def _loggable(exc: Exception) -> str:
+    """
+    An exception message safe to log: control characters escaped, length bounded.
+
+    repr() turns a newline into the two characters \\n, so a message carrying
+    attacker input stays on one log line and can't pose as a separate entry.
+    """
+    return repr(str(exc)[:MAX_LOGGED_MESSAGE_LENGTH])
+
 
 @lru_cache(maxsize=4)
 def _get_jwks_client(jwks_url: str) -> jwt.PyJWKClient:
@@ -102,6 +116,13 @@ class ClerkJWTAuthentication(BaseAuthentication):
         # The 401 body says only "Invalid token." (or that it expired, which
         # the client can act on). The specific reason goes to the server log:
         # echoing PyJWT's message told a caller which check its forgery failed.
+        #
+        # PyJWT's messages can quote the token itself: an unknown key id is
+        # reported as 'Unable to find a signing key that matches: "<kid>"', and
+        # the kid is read before the signature is checked, so an anonymous
+        # caller writes it. A kid holding a newline would add a forged line to
+        # the log. Log messages through _loggable(), which escapes control
+        # characters and bounds the length.
         try:
             # Resolve the signing key from the cached JWKS (fetched once, not per request).
             signing_key = _get_jwks_client(jwks_url).get_signing_key_from_jwt(token)
@@ -109,12 +130,12 @@ class ClerkJWTAuthentication(BaseAuthentication):
         except jwt.ExpiredSignatureError:
             raise AuthenticationFailed("Token has expired.")
         except jwt.exceptions.PyJWKClientError as e:
-            logger.warning("Clerk JWKS/signing-key lookup failed: %s", e)
+            logger.warning("Clerk JWKS/signing-key lookup failed: %s", _loggable(e))
             raise AuthenticationFailed(
                 "Unable to resolve the signing key from Clerk JWKS."
             )
         except jwt.PyJWTError as e:
-            logger.info("Rejected a token: %s", e)
+            logger.info("Rejected a token: %s", _loggable(e))
             raise AuthenticationFailed(INVALID_TOKEN)
         except Exception as e:
             # The token is attacker-controlled input to a JSON and base64

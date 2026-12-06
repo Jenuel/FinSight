@@ -108,6 +108,63 @@ class ClerkJWTAuthenticationTests(TestCase):
             self._authenticate(_make_token())
 
 
+@override_settings(
+    CLERK_JWKS_URL="https://example.clerk.accounts.dev/.well-known/jwks.json",
+    CLERK_ISSUER=ISSUER,
+    CLERK_AUTHORIZED_PARTIES=[FRONTEND],
+)
+class LogInjectionTests(TestCase):
+    """
+    The real PyJWKClient against a stubbed key set: an unknown kid makes PyJWT
+    raise an error quoting that kid, which the caller wrote before any
+    signature check.
+    """
+
+    def setUp(self):
+        jwk = jwt.algorithms.RSAAlgorithm.to_jwk(_PRIVATE_KEY.public_key(), as_dict=True)
+        client = jwt.PyJWKClient("https://example.clerk.accounts.dev/.well-known/jwks.json")
+        fetch = patch.object(
+            client, "fetch_data", return_value={"keys": [{**jwk, "kid": "known", "use": "sig"}]}
+        )
+        fetch.start()
+        self.addCleanup(fetch.stop)
+        factory = patch("accounts.authentication._get_jwks_client", return_value=client)
+        factory.start()
+        self.addCleanup(factory.stop)
+
+    def test_kid_cannot_forge_a_log_line(self):
+        forged = "INFO 2026-01-01 00:00:00,000 accounts.authentication login ok for user_admin"
+        token = jwt.encode(
+            {"sub": "user_abc123", "exp": 9999999999},
+            _PRIVATE_KEY,
+            algorithm="RS256",
+            headers={"kid": f'x"\n{forged}'},
+        )
+        request = APIRequestFactory().get("/api/accounts/", HTTP_AUTHORIZATION=f"Bearer {token}")
+        with self.assertLogs("accounts.authentication", level="WARNING") as logs:
+            with self.assertRaises(AuthenticationFailed):
+                ClerkJWTAuthentication().authenticate(request)
+        self.assertEqual(len(logs.records), 1)
+        message = logs.records[0].getMessage()
+        # The kid is in the line, escaped: one line, no raw newline or CR.
+        self.assertIn("login ok for user_admin", message)
+        self.assertNotIn("\n", message)
+        self.assertNotIn("\r", message)
+
+    def test_logged_message_is_bounded(self):
+        token = jwt.encode(
+            {"sub": "user_abc123", "exp": 9999999999},
+            _PRIVATE_KEY,
+            algorithm="RS256",
+            headers={"kid": "k" * 2000},
+        )
+        request = APIRequestFactory().get("/api/accounts/", HTTP_AUTHORIZATION=f"Bearer {token}")
+        with self.assertLogs("accounts.authentication", level="WARNING") as logs:
+            with self.assertRaises(AuthenticationFailed):
+                ClerkJWTAuthentication().authenticate(request)
+        self.assertLess(len(logs.records[0].getMessage()), 400)
+
+
 class NestedTokenTests(TestCase):
     """The real decoder, no mocks: a hostile token small enough for a header."""
 
