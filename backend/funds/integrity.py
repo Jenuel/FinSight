@@ -25,7 +25,9 @@ def account_problems(account, *, unassigned_floor=ZERO, full=False):
     zero, and Unassigned is not below `unassigned_floor`. The floor is 0,
     except that a write on an account already below 0 (a balance changed
     outside the fund-aware code) only has to not make it worse, so the person
-    can still move money back to Unassigned to repair it.
+    can still move money back to Unassigned to repair it. None skips the
+    check: a write that records a fact (a reconciliation adjustment, a trade's
+    cash leg) may leave Unassigned short, and the Funds page shows it.
 
     `full` adds the history checks the integrity command runs: Unassigned's
     rows add up to the derived Unassigned, every move nets to zero, and every
@@ -61,7 +63,7 @@ def account_problems(account, *, unassigned_floor=ZERO, full=False):
                          'actual': money_str(total)})
 
     unassigned = account.balance - funds_total
-    if unassigned < unassigned_floor:
+    if unassigned_floor is not None and unassigned < unassigned_floor:
         problems.append({
             'check': 'unassigned_not_negative',
             'expected': money_str(unassigned_floor), 'actual': money_str(unassigned),

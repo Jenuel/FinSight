@@ -1,4 +1,5 @@
 import uuid
+from datetime import date
 from decimal import Decimal
 from django.db import models, transaction
 from django.core.validators import MinValueValidator
@@ -14,6 +15,49 @@ BALANCE_FIELDS = frozenset({'amount', 'transaction_type', 'account', 'account_id
 
 class LedgerBypassError(Exception):
     """Raised when code tries to change ledger rows without moving balances."""
+
+
+class ClosedPeriodError(Exception):
+    """
+    A write would change the balance inside a closed reconciliation period.
+
+    A closed session records that the ledger matched the statement on its
+    period end; adding, editing or deleting money in that period afterwards
+    would make that record untrue and the next session's opening wrong. The
+    way to change it is to reopen the session. config/exception_handler.py
+    turns this into a 400 with a stable `code`.
+    """
+    code = 'period_reconciled'
+
+    def __init__(self, account, session):
+        self.session = session
+        self.message = (
+            f'{account.name} is reconciled from {session.period_start.isoformat()} to '
+            f'{session.period_end.isoformat()}. Reopen that reconciliation to change entries in it.'
+        )
+        super().__init__(self.message)
+
+    def as_dict(self):
+        return {
+            'detail': self.message,
+            'code': self.code,
+            'session': str(self.session.pk),
+            'period_start': self.session.period_start.isoformat(),
+            'period_end': self.session.period_end.isoformat(),
+        }
+
+
+def refuse_in_closed_period(account, on_date):
+    """Raise ClosedPeriodError if a closed session of `account` covers `on_date`."""
+    from reconciliation.models import ReconciliationSession
+
+    if isinstance(on_date, str):
+        on_date = date.fromisoformat(on_date)
+    session = ReconciliationSession.objects.filter(
+        account=account, status='closed', period_start__lte=on_date, period_end__gte=on_date,
+    ).first()
+    if session is not None:
+        raise ClosedPeriodError(account, session)
 
 
 class TransactionQuerySet(models.QuerySet):
@@ -134,6 +178,13 @@ class Transaction(models.Model):
     # (Unassigned for a new row). Cleared by save().
     fund_plan = None
 
+    # Set by callers whose write records something that already happened: a
+    # reconciliation adjustment, a trade's cash leg, undoing a trade or a
+    # transfer. Such a write is never refused because a fund pocket is short;
+    # Unassigned may go below zero instead (funds.services.sync_transaction).
+    # Ordinary entries from the slip leave it False and keep the fund checks.
+    allow_unassigned_short = False
+
     class Meta:
         ordering = ['-transaction_date', '-created_at']
 
@@ -149,9 +200,9 @@ class Transaction(models.Model):
     def is_orphaned_trade_leg(self):
         """
         True for a trade's cash leg whose investment transaction no longer
-        exists. Normally a trade and its leg are deleted together, but legs
-        could be stranded before Account.delete() learned to delete trades one
-        at a time, and such a row has no trade left to delete it through.
+        exists. Deleting a trade deletes its leg, but deleting the whole
+        investment account keeps the legs on their cash accounts (the money
+        really moved), and such a row has no trade left to delete it through.
         """
         if self.transfer_role != 'trade':
             return False
@@ -177,6 +228,7 @@ class Transaction(models.Model):
         with transaction.atomic():
             if is_new:
                 account = Account.objects.select_for_update().get(pk=self.account_id)
+                refuse_in_closed_period(account, self.transaction_date)
                 if self.transaction_type == 'income':
                     account.balance += amount_decimal
                 else:
@@ -188,22 +240,33 @@ class Transaction(models.Model):
                 # left in its original (pre-mutation) state.
                 super().save(*args, **kwargs)
                 try:
-                    sync_transaction(self, account, removed=Decimal('0'), added=self.signed_amount, plan=plan)
+                    sync_transaction(self, account, removed=Decimal('0'), added=self.signed_amount, plan=plan,
+                                     allow_short=self.allow_unassigned_short)
                 except Exception:
                     # Rolled back with the rest: let the object be saved again as new.
                     self._state.adding = True
                     raise
                 self.account = account
             else:
-                old = Transaction.objects.get(pk=self.pk)
+                # The stored row, locked, not one read before the lock: two
+                # edits racing on a stale copy would each reverse the same old
+                # amount, and the balance would end up off by the difference.
+                old, accounts_map = self._lock_stored_row(self.account_id)
+                if old is None:
+                    raise Transaction.DoesNotExist('This transaction was deleted.')
                 old_amount = Decimal(str(old.amount))
+                new_date = self.transaction_date
+                if isinstance(new_date, str):
+                    new_date = date.fromisoformat(new_date)
+                if (old_amount, old.transaction_type, old.account_id, old.transaction_date) != (
+                    amount_decimal, self.transaction_type, self.account_id, new_date,
+                ):
+                    # Money moving out of or into a closed period. A change to
+                    # the description or category moves nothing, so it's fine.
+                    refuse_in_closed_period(accounts_map[old.account_id], old.transaction_date)
+                    refuse_in_closed_period(accounts_map[self.account_id], new_date)
 
                 if old.account_id != self.account_id:
-                    account_ids = sorted([old.account_id, self.account_id])
-                    accounts_map = {
-                        acc.id: acc
-                        for acc in Account.objects.select_for_update().filter(id__in=account_ids)
-                    }
                     old_account = accounts_map[old.account_id]
                     new_account = accounts_map[self.account_id]
 
@@ -221,11 +284,13 @@ class Transaction(models.Model):
                     super().save(*args, **kwargs)
                     # Funds belong to one account: the old account's pockets
                     # give the money back, the new account's pockets take it.
-                    sync_transaction(self, old_account, removed=old.signed_amount, added=Decimal('0'))
-                    sync_transaction(self, new_account, removed=Decimal('0'), added=self.signed_amount, plan=plan)
+                    sync_transaction(self, old_account, removed=old.signed_amount, added=Decimal('0'),
+                                     allow_short=self.allow_unassigned_short)
+                    sync_transaction(self, new_account, removed=Decimal('0'), added=self.signed_amount, plan=plan,
+                                     allow_short=self.allow_unassigned_short)
                     self.account = new_account
                 else:
-                    account = Account.objects.select_for_update().get(pk=self.account_id)
+                    account = accounts_map[self.account_id]
                     if old.transaction_type == 'income':
                         account.balance -= old_amount
                     else:
@@ -236,21 +301,63 @@ class Transaction(models.Model):
                         account.balance -= amount_decimal
                     account.save(update_fields=['balance', 'updated_at'])
                     super().save(*args, **kwargs)
-                    sync_transaction(self, account, removed=old.signed_amount, added=self.signed_amount, plan=plan)
+                    sync_transaction(self, account, removed=old.signed_amount, added=self.signed_amount, plan=plan,
+                                     allow_short=self.allow_unassigned_short)
                     self.account = account
+
+    def _lock_stored_row(self, *account_ids):
+        """
+        Lock the accounts this row touches, then the row itself, and return
+        (stored row, {account id: locked account}). The row is None when it no
+        longer exists.
+
+        Accounts are locked before the row, in id order, the way the other
+        balance writes lock (fund moves, reconciliation close), so two writers
+        can't each hold one lock while waiting for the other. The row's
+        account is read unlocked first; if an edit moved the row to another
+        account before the locks were taken, read and lock again. Once the
+        row's current account is locked nobody can move the row, because a
+        move has to lock that account too.
+        """
+        while True:
+            current = (
+                Transaction.objects.filter(pk=self.pk).values_list('account_id', flat=True).first()
+            )
+            if current is None:
+                return None, {}
+            ids = sorted({current, *account_ids})
+            accounts = {
+                acc.id: acc
+                for acc in Account.objects.select_for_update().filter(id__in=ids).order_by('id')
+            }
+            row = Transaction.objects.select_for_update().filter(pk=self.pk).first()
+            if row is None:
+                return None, accounts
+            if row.account_id in accounts:
+                return row, accounts
 
     def delete(self, *args, **kwargs):
         from funds.services import sync_transaction
 
-        amount_decimal = Decimal(str(self.amount))
         with transaction.atomic():
-            account = Account.objects.select_for_update().get(pk=self.account_id)
-            if self.transaction_type == 'income':
+            # Reverse what the stored row did, read under lock, not what this
+            # in-memory copy says. A second (or racing) delete of the same row
+            # would otherwise reverse its effect again after the first one had
+            # removed it, and a stale copy would reverse an amount a later edit
+            # had changed. A row that is already gone deletes nothing.
+            stored, accounts = self._lock_stored_row()
+            if stored is None:
+                return 0, {}
+            account = accounts[stored.account_id]
+            refuse_in_closed_period(account, stored.transaction_date)
+            amount_decimal = Decimal(str(stored.amount))
+            if stored.transaction_type == 'income':
                 account.balance -= amount_decimal
             else:
                 account.balance += amount_decimal
             account.save(update_fields=['balance', 'updated_at'])
             # Before the row goes: its pockets get their money back (or give
             # back a deposit), and the delete is refused if one would go negative.
-            sync_transaction(self, account, removed=self.signed_amount, added=Decimal('0'), deleting=True)
-            super().delete(*args, **kwargs)
+            sync_transaction(stored, account, removed=stored.signed_amount, added=Decimal('0'), deleting=True,
+                             allow_short=self.allow_unassigned_short)
+            return super().delete(*args, **kwargs)

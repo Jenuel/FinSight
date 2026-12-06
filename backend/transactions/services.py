@@ -152,5 +152,9 @@ def delete_transfer(user, group):
         if not rows:
             return 0
         for row in rows:
+            # Undoing a transfer puts each account back as it was; a fund
+            # pocket that has since spent the money must not block that.
+            # Unassigned covers what the pocket can't (it may go below zero).
+            row.allow_unassigned_short = True
             row.delete()
         return len(rows)

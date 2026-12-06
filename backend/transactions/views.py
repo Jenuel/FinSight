@@ -182,7 +182,11 @@ class TransactionViewSet(viewsets.ModelViewSet):
                 'detail': 'This row is one side of a transfer or investment trade. Delete it through '
                 '/api/transfers/ or /api/investment-transactions/ so every side goes together.'
             })
-        instance.delete()
+        deleted, _ = instance.delete()
+        if not deleted:
+            # Another request (a second tab, a retried DELETE) removed it
+            # between our lookup and the delete's row lock.
+            raise NotFound()
 
 
 class TransferSerializer(serializers.Serializer):

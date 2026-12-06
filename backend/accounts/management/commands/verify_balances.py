@@ -101,7 +101,10 @@ class Command(BaseCommand):
         with_funds = accounts.filter(funds_enabled=True, account_type__in=Account.FUND_TYPES)
         broken = 0
         for account in with_funds:
-            problems = account_problems(account, full=True)
+            # Unassigned below zero isn't a fault: recording a fact (an
+            # adjustment, a trade's cash leg) may leave it short, and the
+            # Funds page asks the person to move money back.
+            problems = account_problems(account, unassigned_floor=None, full=True)
             if not problems:
                 continue
             broken += 1

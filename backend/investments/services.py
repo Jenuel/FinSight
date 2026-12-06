@@ -9,6 +9,7 @@ from decimal import Decimal
 
 from django.db import transaction as db_transaction
 
+from accounts.models import Account
 from fx.services import quantize_money
 from transactions.models import Transaction
 from .models import InvestmentTransaction, Price
@@ -50,6 +51,40 @@ def quantity_held(account, security, on_date=None, exclude_pk=None):
     for kind, qty in rows.values_list('kind', 'quantity'):
         held += qty if kind == 'buy' else -qty
     return held
+
+
+def first_short_point(account, security, *, add=None, exclude_pk=None):
+    """
+    Replay every buy and sell of `security` in `account` in (date, entry)
+    order and return (date, units held) at the first point the position
+    drops below zero, or None if it never does.
+
+    add: an extra (kind, date, quantity) placed after the rows already on its
+         date, as a trade being recorded now would be.
+    exclude_pk: a trade to leave out, as one being deleted.
+
+    Checking only the trade's own date is not enough: a sell dated before a
+    later sell can pass on its date and still leave the later one selling
+    units that are no longer there.
+    """
+    rows = InvestmentTransaction.objects.filter(account=account, security=security, kind__in=('buy', 'sell'))
+    if exclude_pk is not None:
+        rows = rows.exclude(pk=exclude_pk)
+    timeline = [
+        (on_date, 0, kind, qty)
+        for on_date, kind, qty in rows.order_by('date', 'created_at').values_list('date', 'kind', 'quantity')
+    ]
+    if add is not None:
+        kind, on_date, qty = add
+        timeline.append((on_date, 1, kind, qty))
+        # Stable: rows already in (date, created_at) order keep it.
+        timeline.sort(key=lambda row: (row[0], row[1]))
+    held = ZERO
+    for on_date, _, kind, qty in timeline:
+        held += qty if kind == 'buy' else -qty
+        if held < 0:
+            return on_date, held
+    return None
 
 
 def record_investment_transaction(
@@ -113,18 +148,27 @@ def record_investment_transaction(
 
     with db_transaction.atomic():
         if kind == 'sell':
-            # Lock-free check is fine for a single-user ledger; the atomic block
-            # still keeps the trade and its cash leg together.
+            # Locked so two sells sent at once (two tabs) can't both pass the
+            # check against the same holdings.
+            Account.objects.select_for_update().get(pk=account.pk)
             held = quantity_held(account, security, on_date)
             if quantity > held:
                 raise InvestmentError(
                     f'You held {plain_decimal(held)} {security.symbol} on {on_date}; '
                     f'cannot sell {plain_decimal(quantity)}.'
                 )
+            short = first_short_point(account, security, add=('sell', on_date, quantity))
+            if short is not None:
+                short_date, short_held = short
+                raise InvestmentError(
+                    f'Selling {plain_decimal(quantity)} {security.symbol} on {on_date} would leave you '
+                    f'{plain_decimal(-short_held)} short on {short_date}, when a later sell needs them. '
+                    'Delete or change that sell first.'
+                )
 
         cash_leg = None
         if cash_account is not None:
-            cash_leg = Transaction.objects.create(
+            cash_leg = Transaction(
                 account=cash_account,
                 # A buy is cash out; a sell or dividend is cash in.
                 transaction_type='expense' if kind == 'buy' else 'income',
@@ -136,6 +180,10 @@ def record_investment_transaction(
                 # between cash and holdings, so they are marked as trades.
                 transfer_role=None if kind == 'dividend' else 'trade',
             )
+            # The trade happened at the broker: a short fund pocket on the cash
+            # account must not stop it being recorded. Unassigned takes it.
+            cash_leg.allow_unassigned_short = True
+            cash_leg.save()
 
         return InvestmentTransaction.objects.create(
             account=account,
@@ -154,22 +202,21 @@ def record_investment_transaction(
 
 
 def delete_investment_transaction(obj):
-    """Delete a trade and its cash leg. Refuses if it would leave a negative position."""
+    """
+    Delete a trade and its cash leg. Refuses if it would leave a negative
+    position. Returns how many rows went: 0 if another request already
+    deleted the trade.
+    """
     with db_transaction.atomic():
         if obj.kind == 'buy':
-            rows = list(
-                InvestmentTransaction.objects.filter(
-                    account=obj.account, security=obj.security, kind__in=('buy', 'sell')
-                ).exclude(pk=obj.pk).order_by('date', 'created_at').values_list('kind', 'quantity')
-            )
-            running = ZERO
-            for kind, qty in rows:
-                running += qty if kind == 'buy' else -qty
-                if running < 0:
-                    raise InvestmentError(
-                        'Deleting this buy would leave later sells without shares. Delete those sells first.'
-                    )
-        obj.delete()
+            # The same lock a sell takes, so a sell can't slip in between.
+            Account.objects.select_for_update().get(pk=obj.account_id)
+            if first_short_point(obj.account, obj.security, exclude_pk=obj.pk) is not None:
+                raise InvestmentError(
+                    'Deleting this buy would leave later sells without shares. Delete those sells first.'
+                )
+        deleted, _ = obj.delete()
+        return deleted
 
 
 class PriceBook:

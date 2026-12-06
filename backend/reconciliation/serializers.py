@@ -24,7 +24,11 @@ class ReconciliationSessionSerializer(serializers.ModelSerializer):
             'created_at',
             'closed_at'
         ]
+        # The opening balance is computed from the ledger by the server (see
+        # ReconciliationSession.ledger_balance_before). A client-sent one is
+        # ignored, so older clients that still send it keep working.
         read_only_fields = [
+            'opening_balance',
             'expected_balance',
             'actual_balance',
             'variance',

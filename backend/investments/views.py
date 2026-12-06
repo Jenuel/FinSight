@@ -5,7 +5,7 @@ from django.db.models import ProtectedError
 from django.utils import timezone
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import api_view, throttle_classes
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 
@@ -104,9 +104,12 @@ class InvestmentTransactionViewSet(
 
     def perform_destroy(self, instance):
         try:
-            delete_investment_transaction(instance)
+            deleted = delete_investment_transaction(instance)
         except InvestmentError as exc:
             raise ValidationError({'detail': str(exc)})
+        if not deleted:
+            # Another request deleted it between our lookup and the row lock.
+            raise NotFound()
 
 
 @api_view(['GET'])

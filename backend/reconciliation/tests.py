@@ -228,9 +228,10 @@ class ReconciliationSessionRuleTests(APITestCase):
         self.assertIn('account', r.data)
         self.assertEqual(ReconciliationSession.objects.count(), 1)
 
-        # Once it's closed, the next one can start.
+        # Once it's closed, the next one can start, after the closed period.
         self.close(ReconciliationSession.objects.get().id, '100.00')
-        self.assertEqual(self.open().status_code, status.HTTP_201_CREATED)
+        tomorrow = self.today + timezone.timedelta(days=1)
+        self.assertEqual(self.open(period_start=tomorrow.isoformat()).status_code, status.HTTP_201_CREATED)
 
     def test_a_session_cannot_move_onto_an_account_with_an_open_one(self):
         other = Account.objects.create(user=self.user, name='Bank', account_type='savings')

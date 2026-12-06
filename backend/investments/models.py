@@ -122,8 +122,22 @@ class InvestmentTransaction(models.Model):
 
     def delete(self, *args, **kwargs):
         with db_transaction.atomic():
-            cash_leg = self.cash_transaction
-            super().delete(*args, **kwargs)
+            # Lock and re-read the trade: two racing deletes of one trade must
+            # not both go on to delete its cash leg. The leg comes from the
+            # locked row, not from this possibly stale copy.
+            stored = (
+                InvestmentTransaction.objects.select_for_update()
+                .select_related('cash_transaction')
+                .filter(pk=self.pk)
+                .first()
+            )
+            if stored is None:
+                return 0, {}
+            cash_leg = stored.cash_transaction
+            result = super().delete(*args, **kwargs)
             if cash_leg is not None:
-                # Transaction.delete() reverses the cash balance effect.
+                # Transaction.delete() reverses the cash balance effect. Undoing
+                # a trade is never refused because a fund pocket is short.
+                cash_leg.allow_unassigned_short = True
                 cash_leg.delete()
+            return result

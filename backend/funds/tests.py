@@ -83,13 +83,18 @@ class FundTestCase(APITestCase):
         account.refresh_from_db()
         return unassigned_of(account)
 
-    def assertBalanced(self, account=None):
-        """The sum rule and every other invariant, including the history checks."""
+    def assertBalanced(self, account=None, unassigned_may_be_short=False):
+        """
+        The sum rule and every other invariant, including the history checks.
+        `unassigned_may_be_short` after a write that records a fact, which may
+        leave Unassigned below zero.
+        """
         account = account or self.bank
         account.refresh_from_db()
         funds = sum((f.balance for f in account.funds.filter(status='active')), D('0'))
         self.assertEqual(funds + unassigned_of(account), account.balance)
-        self.assertEqual(account_problems(account, full=True), [])
+        floor = None if unassigned_may_be_short else D('0.00')
+        self.assertEqual(account_problems(account, unassigned_floor=floor, full=True), [])
 
     def assertCode(self, response, code):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, response.data)
@@ -734,6 +739,53 @@ class TransferTests(FundTestCase):
         self.assertBalanced(self.gcash)
 
 
+class RecordedFactTests(FundTestCase):
+    """Writes that record what already happened are never refused for funds."""
+
+    def setUp(self):
+        super().setUp()
+        self.gcash = self.account('GCash', 'ewallet', '0.00')
+        self.travel = self.fund('Travel', '1000.00')
+        self.food = self.fund('Food', account=self.gcash)
+
+    def test_deleting_a_transfer_whose_deposit_was_spent(self):
+        r = self.client.post(reverse('transfer-list'), {
+            'from_account': str(self.bank.pk), 'to_account': str(self.gcash.pk), 'amount': '900.00',
+            'date': '2026-12-01', 'from_fund': str(self.travel.pk), 'to_fund': str(self.food.pk),
+        }, format='json')
+        self.assertEqual(r.status_code, status.HTTP_201_CREATED, r.data)
+        self.assertEqual(self.spend('600.00', fund=self.food, account=self.gcash).status_code, 201)
+
+        r = self.client.delete(reverse('transfer-detail', args=[r.data['transfer_group']]))
+        self.assertEqual(r.status_code, status.HTTP_204_NO_CONTENT, getattr(r, 'data', None))
+        # Food gives back the 300 it still holds; Unassigned covers the 600
+        # it spent, and shows the shortfall.
+        self.assertEqual(self.bal(self.food), D('0.00'))
+        self.assertEqual(self.unassigned(self.gcash), D('-600.00'))
+        self.assertBalanced(self.gcash, unassigned_may_be_short=True)
+        self.assertEqual(self.bal(self.travel), D('1000.00'))
+        self.assertBalanced()
+
+    def test_a_trade_paid_from_an_account_with_everything_in_funds(self):
+        from investments.models import Security
+
+        broker = self.account('Broker', 'investment')
+        vt = Security.objects.create(user=self.user, symbol='VT', currency='PHP')
+        self.move('183250.00', None, self.travel)  # Unassigned 0
+        r = self.client.post(reverse('investment-transaction-list'), {
+            'account': str(broker.pk), 'security': str(vt.pk), 'date': '2026-12-01',
+            'kind': 'buy', 'quantity': '1', 'price': '500', 'cash_account': str(self.bank.pk),
+        }, format='json')
+        self.assertEqual(r.status_code, status.HTTP_201_CREATED, r.data)
+        self.assertEqual(self.unassigned(), D('-500.00'))
+        self.assertBalanced(unassigned_may_be_short=True)
+        # Deleting the trade gives it back.
+        r = self.client.delete(reverse('investment-transaction-detail', args=[r.data['id']]))
+        self.assertEqual(r.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(self.unassigned(), D('0.00'))
+        self.assertBalanced()
+
+
 class ReconciliationTests(FundTestCase):
     def setUp(self):
         super().setUp()
@@ -742,7 +794,6 @@ class ReconciliationTests(FundTestCase):
     def close(self, actual):
         r = self.client.post(reverse('reconciliation-list'), {
             'account': str(self.bank.pk), 'period_start': '2026-11-01', 'period_end': '2026-11-30',
-            'opening_balance': '184250.00',
         }, format='json')
         self.assertEqual(r.status_code, status.HTTP_201_CREATED, r.data)
         return self.client.post(reverse('reconciliation-close', args=[r.data['id']]),
@@ -754,11 +805,32 @@ class ReconciliationTests(FundTestCase):
         self.assertEqual(self.unassigned(), D('100.00'))
         self.assertBalanced()
 
-    def test_adjustment_larger_than_unassigned_is_rejected(self):
+    def test_adjustment_larger_than_unassigned_leaves_it_short(self):
+        # The statement is a fact: the close is recorded, the fund keeps its
+        # money and Unassigned shows the shortfall for the person to fix.
         r = self.close('183000.00')
-        self.assertCode(r, 'unassigned_insufficient')
-        self.assertEqual(r.data['shortfall'], '1000.00')
-        self.assertFalse(Transaction.objects.filter(is_adjustment=True).exists())
+        self.assertEqual(r.status_code, status.HTTP_200_OK, r.data)
+        self.assertEqual(self.unassigned(), D('-1000.00'))
+        self.emergency.refresh_from_db()
+        self.assertEqual(self.emergency.balance, D('184000.00'))
+        self.assertBalanced(unassigned_may_be_short=True)
+        r = self.client.get(reverse('fund-overview'), {'account': str(self.bank.pk)})
+        self.assertEqual((r.data['balanced'], r.data['out_of_balance_by']), (False, '1000.00'))
+        # Ordinary spends still can't make it worse; a move back repairs it.
+        self.assertCode(self.txn('expense', '1.00'), 'fund_insufficient')
+        r = self.move('1000.00', self.emergency, None)
+        self.assertEqual(r.status_code, status.HTTP_201_CREATED, r.data)
+        self.assertBalanced()
+
+    def test_reopen_gives_the_adjustment_back(self):
+        session_id = self.client.post(reverse('reconciliation-list'), {
+            'account': str(self.bank.pk), 'period_start': '2026-11-01', 'period_end': '2026-11-30',
+        }, format='json').data['id']
+        self.client.post(reverse('reconciliation-close', args=[session_id]), {'actual_balance': '183000.00'}, format='json')
+        r = self.client.post(reverse('reconciliation-reopen', args=[session_id]))
+        self.assertEqual(r.status_code, status.HTTP_200_OK, r.data)
+        self.assertEqual(self.unassigned(), D('250.00'))
+        self.assertBalanced()
 
 
 class OverviewLedgerTests(FundTestCase):
@@ -891,12 +963,27 @@ class IntegrityTests(FundTestCase):
         self.assertIsNotNone(error)
         self.assertIn('fund_matches_ledger', out)
 
-    def test_command_reports_negative_unassigned(self):
+    def test_command_reports_a_tampered_balance_under_funds(self):
         self.fund('Emergency', '184250.00')
         Account.objects.filter(pk=self.bank.pk).update(balance=D('184000.00'))
         out, error = self.run_check()
         self.assertIsNotNone(error)
-        self.assertIn('unassigned_not_negative', out)
+        self.assertIn('unassigned_matches_ledger', out)
+
+    def test_command_accepts_a_short_unassigned_left_by_a_recorded_fact(self):
+        # A reconciliation adjustment larger than Unassigned leaves it short.
+        # That is the person's to sort out on the Funds page, not a fault.
+        self.fund('Emergency', '184250.00')
+        r = self.client.post(reverse('reconciliation-list'), {
+            'account': str(self.bank.pk), 'period_start': '2026-11-01', 'period_end': '2026-11-30',
+        }, format='json')
+        r = self.client.post(reverse('reconciliation-close', args=[r.data['id']]),
+                             {'actual_balance': '184000.00'}, format='json')
+        self.assertEqual(r.status_code, status.HTTP_200_OK, r.data)
+        self.assertEqual(self.unassigned(), D('-250.00'))
+        out, error = self.run_check()
+        self.assertIsNone(error, out)
+        self.assertNotIn('unassigned_not_negative', out)
 
     def test_a_write_cannot_deepen_a_negative_unassigned_but_can_repair_it(self):
         emergency = self.fund('Emergency', '184250.00')

@@ -117,16 +117,35 @@ class Account(models.Model):
         return self.funds.filter(status='active').exists()
 
     def delete(self, *args, **kwargs):
-        # The cascade from Account removes rows through Django's Collector,
-        # which never calls a model's own delete(). For an investment account's
-        # trades that matters: InvestmentTransaction.delete() is what removes a
-        # trade's cash leg from the funding account and reverses its balance
-        # effect. Left to the cascade, those legs stayed on the funding accounts,
-        # still moving their balances, with no trade left to delete them by. So
-        # delete the trades one at a time first, as DELETE on each trade would.
+        # Deleting an investment account keeps its trades' cash legs on the
+        # cash accounts that paid or received the money. That money really
+        # moved: the bank statement still shows it, and a closed
+        # reconciliation of that account may include it. Reversing the legs
+        # (what deleting each trade does) silently rewrote another account's
+        # balance and history. The cascade removes the trades through Django's
+        # Collector, which leaves the legs alone (cash_transaction is
+        # SET_NULL from the trade's side); each leg stays a trade leg, so it
+        # still isn't income or spending, and the person can delete it on its
+        # own (an orphaned trade leg). Its description is filled in first,
+        # since the trade that explained it is going.
+        from transactions.models import Transaction
+
         with transaction.atomic():
-            for trade in self.investment_transactions.select_related('cash_transaction'):
-                trade.delete()
+            for trade in self.investment_transactions.select_related('security').exclude(
+                cash_transaction__isnull=True
+            ):
+                if trade.kind == 'dividend':
+                    what = f'Dividend {trade.security.symbol}'
+                else:
+                    what = (
+                        f'{trade.get_kind_display()} {format(trade.quantity.normalize(), "f")} '
+                        f'{trade.security.symbol} at {format(trade.price.normalize(), "f")}'
+                    )
+                # Only the description changes, not the money, so neither the
+                # balance nor a closed reconciliation is touched.
+                Transaction.objects.filter(pk=trade.cash_transaction_id).update(
+                    description=f'{what} in {self.name} (account deleted)'
+                )
             return super().delete(*args, **kwargs)
 
     def has_activity(self):

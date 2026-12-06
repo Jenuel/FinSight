@@ -35,6 +35,8 @@ UNASSIGNED = 'Unassigned'
 RESERVED_NAMES = frozenset({'unassigned'})
 
 _NO_POCKET = object()
+# Unassigned's floor for a write that records a fact: nothing is below it.
+NO_FLOOR = Decimal('-Infinity')
 
 
 @dataclass(frozen=True)
@@ -126,8 +128,11 @@ class Book:
     figure) so commit() can confirm the rows explain the account balance.
     """
 
-    def __init__(self, account, *, balance=None):
+    def __init__(self, account, *, balance=None, unassigned_may_go_short=False):
         self.account = account
+        # True for a write that records something that already happened (see
+        # Transaction.allow_unassigned_short): Unassigned has no floor then.
+        self.unassigned_may_go_short = unassigned_may_go_short
         # The account balance as these rows see it. Transaction.save() has
         # already moved the stored balance when it calls in, so it passes the
         # balance from before the write.
@@ -152,9 +157,14 @@ class Book:
 
     def floor(self, fund_id):
         # A fund never goes below zero. Unassigned doesn't either, but if it
-        # already was (a balance changed outside this code), a write only has
-        # to not make it worse.
-        return ZERO if fund_id is not None else min(ZERO, self.unassigned_start)
+        # already was (a balance changed outside this code, or a write that
+        # records a fact took it there), a write only has to not make it
+        # worse. A write that records a fact may take it anywhere.
+        if fund_id is not None:
+            return ZERO
+        if self.unassigned_may_go_short:
+            return NO_FLOOR
+        return min(ZERO, self.unassigned_start)
 
     def snapshot(self):
         return {None: self.unassigned, **{pk: f.balance for pk, f in self.funds.items()}}
@@ -247,7 +257,8 @@ class Book:
         for row in self.rows:
             row.save()
         if check:
-            problems = account_problems(self.account, unassigned_floor=min(ZERO, self.unassigned_start))
+            floor = None if self.unassigned_may_go_short else min(ZERO, self.unassigned_start)
+            problems = account_problems(self.account, unassigned_floor=floor)
             if problems:
                 raise FundIntegrityError(self.account, problems)
 
@@ -346,7 +357,7 @@ def quick_fixes(book, before, fund_id, shortfall, spend=None):
 
 # --- transactions ------------------------------------------------------------
 
-def sync_transaction(txn, account, *, removed, added, plan=None, deleting=False):
+def sync_transaction(txn, account, *, removed, added, plan=None, deleting=False, allow_short=False):
     """
     Bring a transaction's fund allocations on `account` in line with the write
     Transaction.save()/delete() just made, under that method's account lock.
@@ -360,6 +371,13 @@ def sync_transaction(txn, account, *, removed, added, plan=None, deleting=False)
     written from `plan` (the FundPlan the caller set as `txn.fund_plan`) or,
     without one, in the same pockets as before (Unassigned for a new row). An
     edit that doesn't change the amount, account or pockets writes nothing.
+
+    allow_short: the write records something that already happened (a
+    reconciliation adjustment, a trade's cash leg, undoing a trade or a
+    transfer), so it is never refused for funds. Unassigned may go below zero,
+    and a fund asked to give back more than it holds gives what it has while
+    Unassigned covers the rest. Funds themselves still never go below zero.
+    The Funds page shows the shortfall so the person can move money back.
     """
     if not (account.funds_enabled and account.funds_eligible):
         if added and plan is not None and (plan.pocket is not None or plan.split):
@@ -370,7 +388,7 @@ def sync_transaction(txn, account, *, removed, added, plan=None, deleting=False)
             )
         return
 
-    book = Book(account, balance=account.balance - added + removed)
+    book = Book(account, balance=account.balance - added + removed, unassigned_may_go_short=allow_short)
     start = book.snapshot()
     live = []
     if removed:
@@ -399,6 +417,20 @@ def sync_transaction(txn, account, *, removed, added, plan=None, deleting=False)
                 # An archived fund holds zero and takes no money; what would
                 # return to it goes back to Unassigned.
                 target = None
+            held = book.balance_of(target)
+            if allow_short and target is not None and held < row.amount:
+                # Undoing a deposit the fund has since spent: the fund gives
+                # back what it holds and Unassigned covers the rest, so the
+                # fund stays at zero or above. One of the two rows reverses
+                # the original (a row can be reversed only once).
+                rest = row.amount - max(held, ZERO)
+                if held > 0:
+                    book.post(target, -held, 'correction', moves_balance=True,
+                              transaction=link, reverses=row, note=f'{verb}: {label}')
+                book.post(None, -rest, 'correction', moves_balance=True, transaction=link,
+                          reverses=None if held > 0 else row,
+                          note=f'{verb}: {label} (more than {book.name(target)} held)')
+                continue
             book.post(target, -row.amount, 'correction', moves_balance=True,
                       transaction=link, reverses=row, note=f'{verb}: {label}')
         # A row from before funds started has no allocations to reverse, so

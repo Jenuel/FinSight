@@ -54,6 +54,18 @@ class InvestmentTests(APITestCase):
         self.assertEqual(r.status_code, status.HTTP_201_CREATED, r.data)
         self.assertEqual(self.cash(self.php_cash), D('94200'))
 
+    def test_a_backdated_sell_cannot_leave_a_later_sell_short(self):
+        self.trade(kind='buy', quantity='10', price='100', date='2026-01-01')
+        self.assertEqual(self.trade(kind='sell', quantity='10', price='110', date='2026-03-01').status_code, 201)
+        # 10 were held on 1 February, but the March sell needs all of them.
+        r = self.trade(kind='sell', quantity='5', price='105', date='2026-02-01')
+        self.assertEqual(r.status_code, status.HTTP_400_BAD_REQUEST, r.data)
+        self.assertIn('2026-03-01', r.data['detail'])
+        self.assertEqual(InvestmentTransaction.objects.filter(kind='sell').count(), 1)
+        # A sell that leaves enough for the later one is fine.
+        self.trade(kind='buy', quantity='5', price='100', date='2026-01-15')
+        self.assertEqual(self.trade(kind='sell', quantity='5', price='105', date='2026-02-01').status_code, 201)
+
     def test_cannot_sell_more_than_held(self):
         self.trade(kind='buy', quantity='2', price='100')
         r = self.trade(kind='sell', quantity='3', price='110', date='2026-03-01')
@@ -154,17 +166,31 @@ class InvestmentKnownIssueTests(APITestCase):
         self.cash.refresh_from_db()
         return self.cash.balance
 
-    def test_deleting_an_investment_account_reverses_its_trades_cash_legs(self):
+    def test_deleting_an_investment_account_keeps_the_cash_side(self):
+        # The money really left and came back to the cash account, so its
+        # balance and history stay as the bank shows them.
         self.trade(kind='buy', quantity='10', price='100', cash_account=self.cash.id)
         self.trade(kind='sell', quantity='4', price='110', date='2026-03-01', cash_account=self.cash.id)
         self.trade(kind='dividend', amount='12.50', date='2026-03-15', cash_account=self.cash.id)
-        self.assertEqual(self.balance(), D('5000') - D('1000') + D('440') + D('12.50'))
+        kept = D('5000') - D('1000') + D('440') + D('12.50')
+        self.assertEqual(self.balance(), kept)
 
         r = self.client.delete(reverse('account-detail', kwargs={'pk': self.broker.id}))
         self.assertEqual(r.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(InvestmentTransaction.objects.exists())
-        self.assertFalse(Transaction.objects.filter(account=self.cash).exists())
-        self.assertEqual(self.balance(), D('5000'))
+        self.assertEqual(self.balance(), kept)
+        legs = {t.description: t for t in Transaction.objects.filter(account=self.cash)}
+        self.assertEqual(sorted(legs), [
+            'Buy 10 VT at 100 in Broker (account deleted)',
+            'Dividend VT in Broker (account deleted)',
+            'Sell 4 VT at 110 in Broker (account deleted)',
+        ])
+        # Buys and sells stay trade legs (not income or spending), now on
+        # their own; the dividend stays real income.
+        buy = legs['Buy 10 VT at 100 in Broker (account deleted)']
+        self.assertEqual(buy.transfer_role, 'trade')
+        self.assertTrue(buy.is_orphaned_trade_leg)
+        self.assertIsNone(legs['Dividend VT in Broker (account deleted)'].transfer_role)
 
     def test_a_stranded_trade_leg_can_be_deleted_on_its_own(self):
         # A leg whose trade was removed without its delete() (the old cascade).
