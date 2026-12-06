@@ -98,7 +98,7 @@ Every `TODO: confirm` in these docs, for the team to settle:
 4. **`initial_balance` size.** It accepts 14 digits, but a ledger account's balance column holds 12. What happens on PostgreSQL when the value is over 9,999,999,999.99 (probably a `500`)? ([accounts](reference/accounts.md#create-an-account))
 5. **Negative valuations** are accepted. Are they intended, for example for an asset worth less than its loan? ([accounts](reference/accounts.md#valuations))
 6. **Exchange matching.** A security's `exchange` is case-sensitive in the duplicate check (`NYSEARCA` and `nysearca` are different). Intended? ([investments](reference/investments.md#securities))
-7. **Back-dated sells.** The oversell check counts only units held on the sell's own date, so a back-dated sell can leave a later sell short. Intended? ([investments](reference/investments.md#record-a-trade))
+7. **Back-dated sells.** Decided: a sell is checked against the whole timeline, so a back-dated sell that leaves a later sell short is refused. ([investments](reference/investments.md#record-a-trade))
 8. **`userid`.** Accounts expose the internal user ID. Does any consumer need it? ([accounts](reference/accounts.md#fields))
 9. **Operations.** Is `verify_balances` scheduled anywhere, and is there monitoring or alerting beyond Render's health check? Neither is in the repository. ([operations](operations.md))
 10. **Django admin in production.** Decided: production doesn't serve `/admin/` unless `ADMIN_ENABLED=True`, and failed logins lock a username. ([security](security.md#django-admin))

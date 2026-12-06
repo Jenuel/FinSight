@@ -15,6 +15,7 @@ Read this before changing anything in `backend/`. The endpoint-by-endpoint contr
 
 ## The ledger (`transactions/models.py`)
 - `Account.balance = opening_balance + Σ signed transactions`. Only `Transaction.save()` and `delete()` change it, inside `transaction.atomic()` with `select_for_update()` on the account.
+- An edit or delete locks the row's account(s), then the row itself (`_lock_stored_row`), and works from that stored row, never from the caller's in-memory copy. So a stale copy (another tab, a retried request) can't reverse an amount twice or reverse the wrong one. Deleting a row that is already gone deletes nothing and returns `(0, {})`; the API answers `404`. `InvestmentTransaction.delete()` locks the trade row the same way before it deletes the cash leg.
 - `TransactionQuerySet` raises `LedgerBypassError` on bulk `delete()`, `bulk_create()`, and bulk `update()`/`bulk_update()` of amount, type or account. Admin bulk delete is removed. Save or delete rows one at a time.
 - `AccountSerializer` makes `balance` read-only. `initial_balance` is accepted on create only and stored as `opening_balance` from `opened_on`; it is ignored on update.
 - Drift check: `uv run python manage.py verify_balances [--fix] [--user NAME]` exits 1 when any balance disagrees with its transactions.
@@ -28,7 +29,7 @@ Read this before changing anything in `backend/`. The endpoint-by-endpoint contr
 - On create, a manual account's `initial_balance` becomes its first valuation; an investment account must start at 0.
 - Currency can't change, and an account can't switch valuation mode, once it has transactions, valuations or trades.
 - Responses include `current_value` (own currency) and `current_value_base` (PHP, `null` if an FX rate is missing).
-- Deleting an account cascades to its transactions and valuations. `Account.delete()` first deletes an investment account's trades one at a time, so each trade's cash leg on its funding account is removed and its balance effect reversed (the cascade alone skips `InvestmentTransaction.delete()`). Admin bulk delete goes through it too.
+- Deleting an account cascades to its transactions and valuations. An investment account's trades go with it, but their cash legs **stay** on the cash accounts (the money really moved, and a closed reconciliation may include it); `Account.delete()` only rewrites each leg's description, then the cascade removes the trades without calling `InvestmentTransaction.delete()`. The legs become orphaned trade legs: still not income or spending, deletable on their own.
 
 ## Transactions and transfers (`transactions/`)
 - Transactions post only to ledger-mode accounts. The list endpoint filters by `account`, `transaction_type`, `category`, `start_date`, `end_date`, `entry_type`, `reconciliation_status`, `reconciliation_session`, `is_adjustment`, `is_backdated`, `transfer_group`, plus `cashflow` (income and spending only), `search` (description, category or amount) and opt-in `limit`/`offset` paging.
@@ -55,12 +56,20 @@ Read this before changing anything in `backend/`. The endpoint-by-endpoint contr
 
 ## Reconciliation (`reconciliation/`)
 - `ReconciliationSession`: account, period, `opening_balance`, status `open`/`closed`. Only ledger accounts can be reconciled, and the period can't end before it starts.
-- An account has at most one open session (REC-08): create and update check it with the account row locked.
-- `POST /api/reconciliations/{id}/close/` with `actual_balance`, under a row lock on the session so a double submit can't book two adjustments:
-  - keeps the session's `period_end` (or sets it to today when none was given), computes `expected_balance` (opening + the period's transactions, excluding adjustments and backdated rows) and `variance`
+- `opening_balance` is never taken from the client. It is `ledger_balance_before(account, period_start)`: the balance less every row dated on or after the start. It is set on create and update, and read again on close.
+- An account has at most one open session (REC-08), and a period may not share a day with a closed session of the same account (`closed_overlapping`). Create and update check both with the account row locked; close checks the overlap again.
+- `POST /api/reconciliations/{id}/close/` with `actual_balance`, under a lock on the account and then the session, so a double submit can't book two adjustments and the ledger holds still while it is read:
+  - keeps the session's `period_end` (or sets it to today when none was given), computes `expected_balance` (opening + every transaction in the period, back-dated rows and adjustments included: the ledger balance at `period_end`) and `variance`
+  - books the adjustment while the session is still open (a closed period refuses new rows), with `allow_unassigned_short` set
   - if variance ≠ 0, adds an `is_adjustment` transaction dated `period_end` (category `Reconciliation Adjustment`, linked through `reconciliation_session`)
   - marks the period's `pending` transactions `cleared`
 - A closed session is read-only: closing, editing or deleting it returns 400. An open session can be edited or deleted (discarded).
+- A closed session's period is locked. `Transaction.save()`/`delete()` call `refuse_in_closed_period()` under the account lock for a new row, a deleted row, and an edit that changes amount, type, account or date (old and new day both checked); it raises `ClosedPeriodError`, which `config/exception_handler.py` turns into `400 {detail, code: "period_reconciled", ...}`. Words (description, category) can still change.
+- `POST /api/reconciliations/{id}/reopen/` (`ReconciliationSession.reopen()`) undoes a close: account then session locked, only the account's latest closed session and only with no session open; sets it open first, then deletes its adjustment and sets the period's cleared rows back to pending.
+
+## Funds and recorded facts
+- Fund rules refuse an ordinary spend that would take a pocket below zero (`funds.services.sync_transaction`). A write that records something that already happened sets `Transaction.allow_unassigned_short` and is never refused for funds: reconciliation adjustments (close and reopen), trade cash legs (create and delete) and transfer deletes. Unassigned may go below zero then; a fund asked to give back more than it holds gives what it has and Unassigned covers the rest, so funds themselves stay at zero or above.
+- A short Unassigned is a state the person fixes on the Funds page (`overview` returns `balanced: false` and `out_of_balance_by`), not a fault: `verify_balances` doesn't report it. Once short, ordinary spends can't make it worse; moves back repair it.
 
 ## Endpoints
 The full API reference (every endpoint, its fields, examples and errors) is in [api](api/README.md#endpoint-index). In short: everything is under `/api/`, needs a Bearer token except `health/`, returns plain arrays of up to 1,000 rows (every list pages when asked with `limit`), and `investment-transactions/` has no update.

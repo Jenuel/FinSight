@@ -154,14 +154,14 @@ Validation failures from the trade rules come back as `400 {"detail": …}`:
 | `Enter the dividend amount received.` | dividend without a positive `amount` |
 | `Fees are larger than the sale proceeds.` | sell total below 0 |
 | `You held 3.5 VT on 2026-11-20; cannot sell 4.` | selling more than was held **on that date** in that account |
+| `Selling 5 VT on 2026-02-01 would leave you 5 short on 2026-03-01, when a later sell needs them. Delete or change that sell first.` | a back-dated sell that leaves a later sell short: the whole timeline is checked |
 | `VT trades in USD but Everyday Savings is in PHP: enter the cash amount in PHP.` | currencies differ and no `cash_amount` |
 | `Everyday Savings is not a cash account.` | `cash_account` is manual or investment |
 | `Cash amount must be greater than zero.` | |
 
 An unknown or foreign `account`, `security` or `cash_account` gives `400 {"<field>": ["Invalid pk \"…\" - object does not exist."]}`.
 
-Two quirks:
-- The oversell check counts only trades up to the sell's own date, so a back-dated sell can leave a later sell without units (`TODO: confirm`).
+The oversell check replays every buy and sell of the security in the account, in date order with the new sell after the trades already on its date, and refuses if the position drops below zero at any point. It runs with the investment account locked, so two sells sent at once can't both pass. A trade's cash leg is never refused because a fund pocket on the cash account is short: it uses Unassigned, which may go below zero.
 
 ### List and read trades
 `GET /api/investment-transactions/` returns trades sorted by `date`, newest first (then newest `created_at`). Optional filters: `account`, `security`, `kind`. `GET /api/investment-transactions/{id}/` returns one trade.

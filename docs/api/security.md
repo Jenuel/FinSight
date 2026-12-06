@@ -48,5 +48,5 @@ Found while writing these docs; each was reproduced against the running API. Fix
 
 | Risk | Impact | Where |
 |---|---|---|
-| Clients can set `is_backdated` on any of their transactions | A client can hide its own rows from a reconciliation's expected balance (by design: it is the user's statement about the row) | `TransactionSerializer` |
+| Clients can set `is_backdated` on any of their transactions | None: it is a label, and a reconciliation counts the row like any other | `TransactionSerializer` |
 | No audit log | Changes can't be traced after the fact | — |

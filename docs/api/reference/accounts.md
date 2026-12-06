@@ -128,7 +128,7 @@ Update rules:
 | 400 | `{"account_type": ["An account with activity cannot switch from manual to ledger valuation. Create a new account instead."]}` | |
 | 404 | `{"detail": "No Account matches the given query."}` | unknown ID, or another user's |
 
-Deleting a transfer's account deletes only that account's rows; the other side stays on the other account and can be removed with [`DELETE /api/transfers/{group}/`](transactions.md#delete-a-transfer). Deleting an **investment** account deletes its trades the way [`DELETE /api/investment-transactions/{id}/`](investments.md) does: each trade's cash leg is removed from its funding account and that account's balance is restored.
+Deleting a transfer's account deletes only that account's rows; the other side stays on the other account and can be removed with [`DELETE /api/transfers/{group}/`](transactions.md#delete-a-transfer). Deleting an **investment** account deletes its trades but **keeps their cash legs** on the cash accounts that paid or received the money, because that money really moved: those balances don't change. Each leg's description is rewritten to say what it was (`Buy 10 VT at 100 in Broker (account deleted)`). Buy and sell legs stay trade legs (not income or spending) and can now be deleted on their own; dividend legs stay income.
 
 ## Valuations
 The value of a `manual` account (`property`, `vehicle`, `other_asset`) on a date. Its value on any date is the latest valuation on or before that date.

@@ -18,7 +18,7 @@ Every change moves the account's stored `balance` in the same database transacti
 | `reconciliation_status` | `pending` \| `cleared` \| `adjusted` | response | `pending` on new rows; a reconciliation close sets `cleared` (or `adjusted` on its adjustment) |
 | `reconciliation_session` | UUID \| null | response | set on adjustments a close created |
 | `is_adjustment` | bool | response | `true` only on adjustments a close created |
-| `is_backdated` | bool | request, response | default `false`; excludes the row from a reconciliation's expected balance |
+| `is_backdated` | bool | request, response | default `false`; a label the client sets (logged late). A reconciliation counts the row like any other |
 | `transfer_group` | UUID \| null | response | shared by every row of one transfer |
 | `transfer_role` | `out` \| `in` \| `fee` \| `trade` \| null | response | set only by transfers and trades |
 | `amount_base` | decimal string \| null | response | `amount` in PHP at the rate on or before `transaction_date`; **`null` when no rate exists** |
@@ -124,6 +124,14 @@ curl -s -X POST "$API/transactions/" -H "Authorization: Bearer $TOKEN" -H "Conte
 | `PUT /api/transactions/{id}/` | `200` | `account`, `transaction_type`, `amount` required |
 | `DELETE /api/transactions/{id}/` | `204` | reverses the balance effect |
 
+A row dated inside a **closed reconciliation** period of its account can't be created, deleted, or have its amount, type, account or date changed (moving a row into such a period counts too). Its description and category can still change. Transfers and trade cash legs follow the same rule. Reopen the reconciliation to change it:
+
+| Status | Body |
+|---|---|
+| 400 | `{"detail": "Wallet is reconciled from 2026-11-01 to 2026-11-30. Reopen that reconciliation to change entries in it.", "code": "period_reconciled", "session": "…", "period_start": "2026-11-01", "period_end": "2026-11-30"}` |
+
+A `DELETE` of a row that another request deleted first returns `404`.
+
 Rows that belong to a transfer or trade (`transfer_role` set) can't be edited or deleted here:
 
 | Status | Body | Cause |
@@ -192,7 +200,7 @@ curl -s -X POST "$API/transfers/" -H "Authorization: Bearer $TOKEN" -H "Content-
 There is no `GET /api/transfers/`. To read one transfer, use `GET /api/transactions/?transfer_group={group}`.
 
 ## Delete a transfer
-`DELETE /api/transfers/{transfer_group}/` deletes every row of the transfer, including the fee, and reverses each balance effect. It returns `204 No Content`.
+`DELETE /api/transfers/{transfer_group}/` deletes every row of the transfer, including the fee, and reverses each balance effect. It returns `204 No Content`. On an account with funds it is never refused for funds: a fund that has since spent the money gives back what it holds, and Unassigned covers the rest (it may go below zero).
 
 ```sh
 curl -s -X DELETE "$API/transfers/e7f8a9b0-c1d2-4e3f-8a4b-5c6d7e8f9076/" -H "Authorization: Bearer $TOKEN"

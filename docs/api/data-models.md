@@ -92,7 +92,7 @@ Ordered newest `date` first.
 | `reconciliation_status` | choice | `pending` (default), `cleared`, `adjusted`; written only by a reconciliation close |
 | `reconciliation_session` | FK → ReconciliationSession | nullable; set on adjustments a close created; `SET_NULL`; read-only in the API |
 | `is_adjustment` | bool | true on reconciliation adjustments; default false; read-only in the API |
-| `is_backdated` | bool | excluded from a reconciliation's expected balance; default false. Nothing sets it automatically |
+| `is_backdated` | bool | a label (logged late); counted in a reconciliation like any row; default false. Nothing sets it automatically |
 | `transfer_group` | UUID | nullable, indexed; shared by every row of one transfer |
 | `transfer_role` | choice | nullable: `out`, `in`, `fee` (transfer rows) or `trade` (cash side of a buy or sell) |
 | `created_at`, `updated_at` | timestamp | — |
@@ -171,11 +171,11 @@ Ordered by `date`, then `created_at`, newest first. Create and delete only: dele
 | `account` | FK → Account | the user's own; `CASCADE` |
 | `period_start` | date | required |
 | `period_end` | date | nullable; not before `period_start`; **set to today (UTC) on close when empty** |
-| `opening_balance` | Decimal(12, 2) | required |
+| `opening_balance` | Decimal(12, 2) | computed: the ledger balance at the end of the day before `period_start`; set on open and again on close |
 | `expected_balance` | Decimal(12, 2) | set on close: opening + the period's income − expense, excluding adjustments and back-dated rows |
 | `actual_balance` | Decimal(12, 2) | set on close: the statement balance |
 | `variance` | Decimal(12, 2) | set on close: actual − expected |
 | `status` | choice | `open` (default) or `closed` |
 | `created_at`, `closed_at` | timestamp | — |
 
-Ordered newest first (`created_at`). The API allows one open session per account, on ledger accounts only; a closed session is read-only.
+Ordered newest first (`created_at`). The API allows one open session per account, on ledger accounts only, and no period that shares a day with a closed session of the same account; a closed session is read-only.

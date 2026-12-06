@@ -151,11 +151,11 @@ Read this when building or changing a feature, to check the expected behaviour. 
 | INV-02 | The user can delete a security that has no trades. |
 | INV-03 | The user can record a buy or sell (units, price per unit, fees, date) or a dividend (amount received), seeing the total cost or net proceeds before saving. |
 | INV-04 | A trade can move cash in or out of a chosen cash account in the same step; with different currencies the user enters the cash amount. The cash side of a buy or sell is not spending; a dividend is income. |
-| INV-05 | Selling more units than were held on that date is refused. |
+| INV-05 | Selling more units than were held on that date is refused, and so is a back-dated sell that would leave a later sell short. Holdings never go negative. |
 | INV-06 | Holdings show units, average cost, latest price and its date, market value, unrealized gain, realized gain, dividends and the PHP value. |
 | INV-07 | The user can add and delete closing prices per security and date. Without a typed price, the latest trade price is used and labelled as such. |
 | INV-08 | Total market value is shown in PHP, with a warning when a holding needs an FX rate. |
-| INV-09 | Trades are listed newest first and can be deleted, which also reverses their cash side. Trades cannot be edited (decision 9). |
+| INV-09 | Trades are listed newest first and can be deleted, which also reverses their cash side. Trades cannot be edited (decision 9). Deleting a whole investment account keeps its trades' cash side on the cash accounts (decision 11). |
 | INV-10 | Investment accounts count in net worth at market value on each date. |
 | INV-11 | Prices can be fetched automatically. (Out of scope for now: prices are manual.) |
 
@@ -163,7 +163,7 @@ Read this when building or changing a feature, to check the expected behaviour. 
 | ID | Requirement |
 |---|---|
 | REC-01 | The user can start a reconciliation for one account over a chosen period. |
-| REC-02 | The opening balance is pre-filled from the last closed reconciliation. |
+| REC-02 | The opening balance is the ledger balance the day before the period starts, so it equals the last closed statement when the periods are back to back, and a skipped stretch is never booked again as an adjustment. A period can't overlap a closed one; the start date is suggested as the day after the last closed period. |
 | REC-03 | While a session is open, the expected balance from the ledger is shown. |
 | REC-04 | The user enters the statement balance; the variance updates while typing, with a plain-language note of the adjustment that will be booked. |
 | REC-05 | The period's pending transactions are listed, so a missing entry can be spotted before closing. |
@@ -174,6 +174,9 @@ Read this when building or changing a feature, to check the expected behaviour. 
 | REC-10 | Transactions show their reconciliation status (pending, cleared, adjusted) and whether they are adjustments. |
 | REC-11 | Changing an account's balance uses the reconciliation flow. |
 | REC-12 | Adjustments made by reconciliation are labelled as adjustments, not as ordinary entries. |
+| REC-13 | After a close the ledger matches the statement: the expected balance counts every row in the period, back-dated rows and adjustments included (decision 10). |
+| REC-14 | A closed period is locked: money in it can't be added, changed or deleted, and its adjustment can't be edited. Words and categories can still change (decision 12). |
+| REC-15 | The latest closed session of an account can be reopened. Reopening deletes its adjustment and sets its rows back to pending. |
 
 ## 14. Data sync and integrity (DATA)
 | ID | Requirement |
@@ -224,3 +227,7 @@ Decided:
 3. **Currency.** Multi-currency: a currency per account and per security, FX rates typed in by hand, totals in PHP.
 7. **Scope.** Password reset and server-side paging of the transaction list are in scope for this release (AUTH-10, LIST-10). Automatic prices and FX rates (INV-11, FX-06) and data import stay out.
 9. **Editing trades.** Delete and record again. There is no edit flow (INV-09).
+10. **Back-dated rows (`is_backdated`).** A label for a row logged late. It is real money the statement already shows, so reconciliation counts it like any row (REC-13).
+11. **Deleting an investment account.** The cash legs of its trades stay on the cash accounts, as the bank shows them. They stay trade legs (not income or spending) and can be deleted on their own.
+12. **Closed reconciliation periods.** Locked rather than marked stale: changes to money in the period are refused until the session is reopened (REC-14, REC-15).
+13. **Funds and recorded facts.** Funds never stop the ledger from recording something that already happened: reconciliation adjustments, trade cash legs and undoing trades or transfers may take Unassigned below zero, and the Funds page shows the shortfall with a fix. Ordinary spends keep the fund check and its quick fixes.
