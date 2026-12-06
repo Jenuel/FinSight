@@ -118,6 +118,12 @@ export function FundsPage({ accountId, onBack }: { accountId: string; onBack: ()
     const fundsWord = funds.length ? `${funds.length} ${funds.length === 1 ? 'fund' : 'funds'}` : 'no funds yet';
     const sub = `${TYPE_LABELS[account.type]} · ${cur} · ${fundsWord}`;
     const overdrawn = un < 0;
+    // Unassigned goes below zero when something that already happened was
+    // recorded (a reconciliation adjustment, a trade's cash leg, undoing a
+    // transfer) and it held less than that. Offer the move that repairs it,
+    // from the fund with the most money.
+    const shortBy = overdrawn ? subMoney(0, un) : 0;
+    const richest = [...funds].filter((f) => f.status === 'active').sort((a, b) => b.balance - a.balance)[0];
 
     const bar = [
         ...funds.map((f) => ({ key: f.id, name: f.name, color: f.color, cls: '', flex: Math.max(f.balance, 0), pct: `${pct(f.balance)}%`, title: `${f.name} ${money(f.balance)}` })),
@@ -192,8 +198,8 @@ export function FundsPage({ accountId, onBack }: { accountId: string; onBack: ()
                     </div>
                     <div className="fxsum">
                         <span>{equation}</span>
-                        {/* Unassigned goes below zero only if the account was spent
-                            from outside its funds; say so rather than hide it. */}
+                        {/* Unassigned goes below zero when a recorded fact took more
+                            than it held; say so rather than hide it. */}
                         {overdrawn
                             ? <span className="stamp" style={{ color: '#F2B38A' }}>Funds exceed balance</span>
                             : <span className="stamp">Balanced</span>}
@@ -237,9 +243,15 @@ export function FundsPage({ accountId, onBack }: { accountId: string; onBack: ()
                         </span>
                         <span className={`fxamt ${overdrawn ? 'loss' : ''}`}>{money(un)}</span>
                         <div className="fxmeter" aria-hidden="true"><span style={{ width: `${Math.min(Math.max(pct(un), 0), 100)}%`, background: 'var(--mute)', opacity: 0.5 }} /></div>
-                        <span className="fxlast">Not in any fund yet. Spending with no fund comes from here.</span>
+                        <span className="fxlast">
+                            {overdrawn
+                                ? `Short by ${money(shortBy)}. Something already recorded (an adjustment, a trade or an undo) took more than was unassigned. Move money back from a fund.`
+                                : 'Not in any fund yet. Spending with no fund comes from here.'}
+                        </span>
                         <div className="fxacts">
-                            <button className="btn ghost sm" onClick={() => openMove({ from: UNASSIGNED, to: funds[0]?.id ?? UNASSIGNED })}>Assign to a fund</button>
+                            {overdrawn && richest
+                                ? <button className="btn sm" onClick={() => openMove({ from: richest.id, to: UNASSIGNED, amt: Math.min(shortBy, richest.balance).toFixed(2) })}>Move money back</button>
+                                : <button className="btn ghost sm" onClick={() => openMove({ from: UNASSIGNED, to: funds[0]?.id ?? UNASSIGNED })}>Assign to a fund</button>}
                         </div>
                     </article>
                     <button className="fxcard add" onClick={openNew}>

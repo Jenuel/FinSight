@@ -207,6 +207,11 @@ export function AccountsPage({ onOpenFunds }: { onOpenFunds?: (accountId: string
                             This removes the account with its {state.transactions.filter((t) => t.accountId === deleting.id).length} transactions, {state.valuations.filter((v) => v.accountId === deleting.id).length} valuations
                             {accountKind(deleting.type) === 'inv' ? ` and ${state.investmentTransactions.filter((t) => t.accountId === deleting.id).length} trades` : ''}. It can&apos;t be undone.
                         </p>
+                        {accountKind(deleting.type) === 'inv' && state.investmentTransactions.some((t) => t.accountId === deleting.id && t.cashTransactionId) && (
+                            <p className="hint">
+                                The cash those trades paid or received stays on your cash accounts, as your bank shows it. Their balances don&apos;t change.
+                            </p>
+                        )}
                         <div className="fld">
                             <label htmlFor="da-in">Type <b>{deleting.name}</b> to confirm</label>
                             <input id="da-in" className="in" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />

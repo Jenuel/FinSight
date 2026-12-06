@@ -11,6 +11,7 @@ import { CloseButton, ModalShell, Sheet } from '@/components/ui/modal';
 import { PathIcon, useAction, useConfirm, useToast } from '@/components/ui/bits';
 import { UNASSIGNED, apiFundId, fundIdIn, overspendFixes, pocketsOf, useFunds } from '@/lib/funds';
 import { FundBlock, FundPick, spendOpts } from '@/components/ui/funds';
+import { closedSessionCovering } from '@/lib/reconciliation';
 
 /**
  * Transaction dialogs shared by every page: quick log (N), the transaction slip
@@ -262,7 +263,9 @@ export function LedgerModalsProvider({ children, onGoTo }: { children: React.Rea
         openQuickLog: (opts) => setOpen({ kind: 'quick', viaHotkey: Boolean(opts?.viaHotkey) }),
         openNewTransaction: (draft) => setOpen({ kind: 'tx', id: null, draft: { ...blankDraft(firstAccount), ...draft } }),
         openTransaction: (txn) => {
-            if (txn.transferRole) {
+            // Transfer and trade legs change only through their parent, and an
+            // adjustment only by reopening the reconciliation that booked it.
+            if (txn.transferRole || txn.isAdjustment) {
                 setOpen({ kind: 'locked', txnId: txn.id });
                 return;
             }
@@ -303,6 +306,7 @@ export function LedgerModalsProvider({ children, onGoTo }: { children: React.Rea
                     onClose={close}
                     onDelete={askDelete}
                     onGoToInvestments={() => { close(); onGoTo?.('investments' as TabId); }}
+                    onGoToReconcile={() => { close(); onGoTo?.('reconcile' as TabId); }}
                 />
             )}
             {open?.kind === 'xfer' && <TransferSlip onClose={close} />}
@@ -756,8 +760,25 @@ function TransactionSlip({ id, initial, onClose, onDelete }: {
         setForm({ ...form, type, category: type === 'income' ? 'salary' : 'food' });
     };
 
+    const original = id ? state.transactions.find((t) => t.id === id) : null;
+    const status = original?.reconciliationStatus ?? 'pending';
+    // An entry in a closed reconciliation period keeps its money as reconciled:
+    // its words and category can change, its amount, direction, account and
+    // date can't until that reconciliation is reopened (the server refuses).
+    const lockedBy = original ? closedSessionCovering(state.reconciliations, original.accountId, original.date) : undefined;
+
     const save = async () => {
         setError(null);
+        if (id && lockedBy) {
+            const ok = await run(
+                () => updateTransaction(id, { category: form.category, description: form.description.trim() || 'Quick Log' }),
+                setError,
+                'Changes saved',
+                'Could not save the transaction.',
+            );
+            if (ok) onClose();
+            return;
+        }
         if (!(amount > 0)) return setError('Enter an amount above zero.');
         if (amount > 1000000) return setError("Couldn't save: amounts over 1,000,000 aren't accepted. Your entry is kept.");
         if (!account) return setError('Pick a cash account.');
@@ -781,9 +802,6 @@ function TransactionSlip({ id, initial, onClose, onDelete }: {
         );
         if (ok) onClose();
     };
-
-    const original = id ? state.transactions.find((t) => t.id === id) : null;
-    const status = original?.reconciliationStatus ?? 'pending';
 
     return (
         <ModalShell open onClose={onClose} labelledBy="tx-title" className={`slip ${isIncome ? 'slip-in' : 'slip-out'} ${dd ? 'dd-open' : ''}`}>
@@ -811,14 +829,21 @@ function TransactionSlip({ id, initial, onClose, onDelete }: {
                     <CloseButton onClick={onClose} />
                 </div>
 
+                {lockedBy && (
+                    <p className="hint" role="note">
+                        Reconciled from {dayLabel(lockedBy.periodStart, true)} to {lockedBy.periodEnd ? dayLabel(lockedBy.periodEnd, true) : 'today'}.
+                        {' '}You can change the particulars and category. To change the amount, direction, account or date, reopen that reconciliation in Reconcile.
+                    </p>
+                )}
+
                 <div className="slipgrid">
                     <div className="col" style={{ gap: 16, minWidth: 0 }}>
                         <div className="sliptabs" role="group" aria-label="Direction">
-                            <button className={`sltab out ${!isIncome ? 'on' : ''}`} aria-pressed={!isIncome} onClick={() => setType('expense')}>
+                            <button className={`sltab out ${!isIncome ? 'on' : ''}`} aria-pressed={!isIncome} disabled={Boolean(lockedBy)} onClick={() => setType('expense')}>
                                 <PathIcon d="M12 5v14M6 13l6 6 6-6" strokeWidth={2.2} />
                                 <span className="col" style={{ alignItems: 'flex-start' }}><b>Money out</b><small>Withdrawal</small></span>
                             </button>
-                            <button className={`sltab in ${isIncome ? 'on' : ''}`} aria-pressed={isIncome} onClick={() => setType('income')}>
+                            <button className={`sltab in ${isIncome ? 'on' : ''}`} aria-pressed={isIncome} disabled={Boolean(lockedBy)} onClick={() => setType('income')}>
                                 <PathIcon d="M12 19V5M6 11l6-6 6 6" strokeWidth={2.2} />
                                 <span className="col" style={{ alignItems: 'flex-start' }}><b>Money in</b><small>Deposit</small></span>
                             </button>
@@ -829,7 +854,7 @@ function TransactionSlip({ id, initial, onClose, onDelete }: {
                             <div className="row" style={{ gap: 8, alignItems: 'baseline' }}>
                                 <span className="mono slipsym">{currencySymbol(cur)}</span>
                                 <input id="tf-amt" className="mono slipin" inputMode="decimal" placeholder="0.00" autoComplete="off" autoFocus={!id}
-                                    value={amountText} onChange={(e) => setAmountText(e.target.value.replace(/[^\d.,]/g, ''))} />
+                                    readOnly={Boolean(lockedBy)} value={amountText} onChange={(e) => setAmountText(e.target.value.replace(/[^\d.,]/g, ''))} />
                                 <span className="mono mute" style={{ fontSize: 13 }}>{cur}</span>
                             </div>
                             <p className="slipwords"><span className="sliplbl">In words</span> <span>{amount > 1000000 ? 'over the 1,000,000 limit' : amountInWords(amount, cur)}</span></p>
@@ -844,7 +869,7 @@ function TransactionSlip({ id, initial, onClose, onDelete }: {
                         <div className="col" style={{ gap: 14 }}>
                             <div className="ddwrap">
                                 <span className="sliplbl" id="tf-acct-l">{isIncome ? 'Deposit into' : 'Pay from'}</span>
-                                <button className={`ddbtn ${dd === 'acct' ? 'open' : ''}`} aria-haspopup="listbox" aria-expanded={dd === 'acct'} aria-labelledby="tf-acct-l" onClick={toggle('acct')} style={{ '--c': account?.color ?? 'var(--line)' } as React.CSSProperties}>
+                                <button className={`ddbtn ${dd === 'acct' ? 'open' : ''}`} aria-haspopup="listbox" aria-expanded={dd === 'acct'} aria-labelledby="tf-acct-l" disabled={Boolean(lockedBy)} onClick={toggle('acct')} style={{ '--c': account?.color ?? 'var(--line)' } as React.CSSProperties}>
                                     <span className="apdot" />
                                     <span className="col" style={{ minWidth: 0, alignItems: 'flex-start', flex: 1 }}>
                                         <b>{account?.name ?? 'Choose an account'}</b>
@@ -922,7 +947,7 @@ function TransactionSlip({ id, initial, onClose, onDelete }: {
                             <label className="sliplbl" htmlFor="tf-date">Date</label>
                             <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
                                 <div className="ddwrap calwrap">
-                                    <button className={`ddbtn datebtn ${dd === 'date' ? 'open' : ''}`} id="tf-date" aria-haspopup="dialog" aria-expanded={dd === 'date'} onClick={toggle('date')}>
+                                    <button className={`ddbtn datebtn ${dd === 'date' ? 'open' : ''}`} id="tf-date" aria-haspopup="dialog" aria-expanded={dd === 'date'} disabled={Boolean(lockedBy)} onClick={toggle('date')}>
                                         <CalIcon />
                                         <span className="mono" style={{ flex: 1, fontWeight: 600 }}>{calLabel(form.date)}</span>
                                         <Chevron />
@@ -936,8 +961,8 @@ function TransactionSlip({ id, initial, onClose, onDelete }: {
                                         </>
                                     )}
                                 </div>
-                                <button className={`cpick ${form.date === today ? 'on' : ''}`} onClick={() => setForm({ ...form, date: today })}>Today</button>
-                                <button className={`cpick ${form.date === yesterday ? 'on' : ''}`} onClick={() => setForm({ ...form, date: yesterday })}>Yesterday</button>
+                                <button className={`cpick ${form.date === today ? 'on' : ''}`} disabled={Boolean(lockedBy)} onClick={() => setForm({ ...form, date: today })}>Today</button>
+                                <button className={`cpick ${form.date === yesterday ? 'on' : ''}`} disabled={Boolean(lockedBy)} onClick={() => setForm({ ...form, date: yesterday })}>Yesterday</button>
                             </div>
                         </div>
                     </div>
@@ -946,7 +971,7 @@ function TransactionSlip({ id, initial, onClose, onDelete }: {
                 {error && <p className="err" role="alert">{error}</p>}
 
                 <div className="slipfoot">
-                    <div>{id && <button className="btn link" style={{ color: 'var(--loss)' }} onClick={() => onDelete(id)}>Delete entry</button>}</div>
+                    <div>{id && !lockedBy && <button className="btn link" style={{ color: 'var(--loss)' }} onClick={() => onDelete(id)}>Delete entry</button>}</div>
                     <div className="wrap">
                         <button className="btn ghost" onClick={onClose}>Cancel</button>
                         <button className="btn slipgo" onClick={save} disabled={busy || fundBlocked}>{busy ? 'Posting…' : fundBlocked && selPocket ? `Not enough in ${selPocket.name}` : id ? 'Save changes' : 'Post to passbook'}</button>
@@ -961,15 +986,44 @@ function TransactionSlip({ id, initial, onClose, onDelete }: {
 // Locked entry: one leg of a transfer or the cash side of a trade
 // ---------------------------------------------------------------------------
 
-function LockedSheet({ txnId, onClose, onDelete, onGoToInvestments }: {
+function LockedSheet({ txnId, onClose, onDelete, onGoToInvestments, onGoToReconcile }: {
     txnId: string;
     onClose: () => void;
     onDelete: (id: string) => void;
     onGoToInvestments: () => void;
+    onGoToReconcile: () => void;
 }) {
     const { state } = useFinance();
     const txn = state.transactions.find((t) => t.id === txnId);
     if (!txn) return null;
+    if (txn.isAdjustment) {
+        const acc = state.accounts.find((a) => a.id === txn.accountId);
+        return (
+            <Sheet
+                open
+                onClose={onClose}
+                id="lk-title"
+                title="Reconciliation adjustment"
+                footer={
+                    <>
+                        <button className="btn ghost" onClick={onClose}>Close</button>
+                        <button className="btn" onClick={onGoToReconcile}>Go to Reconcile</button>
+                    </>
+                }
+            >
+                <span className="stamp st-adjusted" style={{ alignSelf: 'flex-start', fontSize: 13 }}>Adjustment</span>
+                <div className="lrow">
+                    <span className="mono mute" style={{ width: 56 }}>{dayLabel(txn.date)}</span>
+                    <span className="grow">{acc?.name ?? '?'}</span>
+                    <span className="mono" style={{ fontWeight: 600 }}>{signedMoney(txn, acc?.currency)}</span>
+                </div>
+                <p className="mute">
+                    A reconciliation booked this so the ledger matches the statement. To change or remove it, reopen
+                    that reconciliation in Reconcile: the adjustment is removed and you can close it again.
+                </p>
+            </Sheet>
+        );
+    }
     const isTrade = txn.transferRole === 'trade';
     // A trade leg whose trade is gone has nothing to delete it through, so it
     // gets its own delete button (the API allows deleting exactly these rows).
@@ -1008,7 +1062,7 @@ function LockedSheet({ txnId, onClose, onDelete, onGoToInvestments }: {
             </div>
             <p className="mute">
                 {isOrphan
-                    ? "This is the cash side of a trade that no longer exists (its investment account was deleted). Delete it to reverse its effect on the account's balance."
+                    ? "This is the cash side of a trade whose investment account was deleted. The money really moved, so it stays on this account and isn't counted as income or spending. Delete it only if it never happened: that reverses its effect on the balance."
                     : isTrade
                     ? 'This is the cash side of a trade. It can only be removed by deleting the trade in Investments.'
                     : "A transfer moves money between your accounts, so it isn't income or spending. Its sides can't be changed one at a time; delete it and record it again to fix it."}

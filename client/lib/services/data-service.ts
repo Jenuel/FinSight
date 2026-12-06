@@ -70,6 +70,8 @@ export interface DataService {
     // and marks the period's pending entries cleared)
     createReconciliation(input: ReconciliationInput): Promise<ReconciliationSession>;
     closeReconciliation(id: string, actualBalance: number): Promise<ReconciliationSession>;
+    /** Undo a close (the account's latest closed session only): deletes its adjustment, rows back to pending. */
+    reopenReconciliation(id: string): Promise<ReconciliationSession>;
     deleteReconciliation(id: string): Promise<void>;
 
     // Funds: pockets inside one cash account. Every fund write keeps

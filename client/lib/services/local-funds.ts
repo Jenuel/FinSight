@@ -68,7 +68,13 @@ class Book {
     /** Pocket balances before the current group, for the "only has" message. */
     private before = new Map<string | null, number>();
 
-    constructor(private store: FundStore, readonly account: Account, balanceCents = toCents(account.balance)) {
+    constructor(
+        private store: FundStore,
+        readonly account: Account,
+        balanceCents = toCents(account.balance),
+        /** A write that records a fact: Unassigned has no floor (see syncTransaction). */
+        private readonly unassignedMayGoShort = false,
+    ) {
         const funds = store.funds.filter((f) => f.accountId === account.id);
         this.fundCents = new Map(funds.map((f) => [f.id, toCents(f.balance)]));
         this.unassignedCents = balanceCents - funds.reduce((s, f) => s + toCents(f.balance), 0);
@@ -149,11 +155,13 @@ class Book {
 
     /**
      * A fund never goes below zero. Unassigned doesn't either, but if it
-     * already was (a balance changed outside the fund code), a write only has
-     * to not make it worse.
+     * already was (a balance changed outside the fund code, or a write that
+     * records a fact took it there), a write only has to not make it worse.
+     * A write that records a fact may take it anywhere.
      */
     private floor(id: string | null) {
-        return id === null ? Math.min(0, this.unassignedStart) : 0;
+        if (id !== null) return 0;
+        return this.unassignedMayGoShort ? -Infinity : Math.min(0, this.unassignedStart);
     }
 
     /** Refuse the write if a pocket ends below its floor (the preferred pockets are named first). */
@@ -230,6 +238,12 @@ function desiredRows(book: Book, live: StoredAllocation[], plan: FundChoice | un
  * `added` are the signed cents the write took off and put on this account;
  * the account balance already includes them. Throws (writing nothing) when a
  * pocket would go below zero.
+ *
+ * allowShort: the write records something that already happened (a
+ * reconciliation adjustment, a trade's cash leg, undoing a trade or a
+ * transfer), so it is never refused for funds. Unassigned may go below zero,
+ * and a fund asked to give back more than it holds gives what it has while
+ * Unassigned covers the rest. Funds themselves still never go below zero.
  */
 export function syncTransaction(
     store: FundStore,
@@ -239,6 +253,7 @@ export function syncTransaction(
     added: number,
     plan?: FundChoice,
     deleting = false,
+    allowShort = false,
 ) {
     const account = store.accounts.find((a) => a.id === accountId);
     if (!account) return;
@@ -250,7 +265,7 @@ export function syncTransaction(
         return;
     }
 
-    const book = new Book(store, account, toCents(account.balance) - added + removed);
+    const book = new Book(store, account, toCents(account.balance) - added + removed, allowShort);
     const live = removed ? liveRows(store, txn.id, account.id) : [];
     const toUnassigned = !plan || (!plan.fundId && !plan.fundSplit);
     // A row from before funds started, edited without changing its money: it keeps no fund.
@@ -268,7 +283,21 @@ export function syncTransaction(
         for (const row of live) {
             // An archived fund holds zero and takes no money: its share goes back to Unassigned.
             const target = row.fundId !== null && book.fund(row.fundId)?.status !== 'active' ? null : row.fundId;
-            book.post(target, -toCents(row.amount), 'correction', { transactionId: link, reverses: row.id, note: `${verb}: ${label}` });
+            const cents = toCents(row.amount);
+            const held = book.balanceOf(target);
+            if (allowShort && target !== null && held < cents) {
+                // Undoing a deposit the fund has since spent: the fund gives back
+                // what it holds and Unassigned covers the rest.
+                const rest = cents - Math.max(held, 0);
+                if (held > 0) book.post(target, -held, 'correction', { transactionId: link, reverses: row.id, note: `${verb}: ${label}` });
+                book.post(null, -rest, 'correction', {
+                    transactionId: link,
+                    reverses: held > 0 ? undefined : row.id,
+                    note: `${verb}: ${label} (more than ${book.name(target)} held)`,
+                });
+                continue;
+            }
+            book.post(target, -cents, 'correction', { transactionId: link, reverses: row.id, note: `${verb}: ${label}` });
         }
         const untracked = liveTotal - removed;
         if (untracked) book.post(null, untracked, 'correction', { transactionId: link, note: `${verb}: ${label} (from before funds)` });

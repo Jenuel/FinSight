@@ -327,11 +327,11 @@ export interface ReconciliationSession {
     closedAt?: string | null;
 }
 
+/** The opening balance isn't an input: it is read from the ledger (lib/reconciliation.ts). */
 export interface ReconciliationInput {
     accountId: string;
     periodStart: string;
     periodEnd: string;
-    openingBalance: number;
 }
 
 export interface FinanceState {

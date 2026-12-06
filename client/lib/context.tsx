@@ -83,6 +83,8 @@ interface FinanceContextType {
     deleteInvestmentTransaction: (id: string) => Promise<void>;
     startReconciliation: (input: ReconciliationInput) => Promise<void>;
     closeReconciliation: (id: string, actualBalance: number) => Promise<void>;
+    /** Undo a close: its adjustment is deleted and its period's rows go back to pending. */
+    reopenReconciliation: (id: string) => Promise<void>;
     discardReconciliation: (id: string) => Promise<void>;
     getNetWorthSeries: (query?: NetWorthQuery) => Promise<NetWorthSeries>;
     getHoldings: (date?: string) => Promise<Holding[]>;
@@ -229,6 +231,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         deleteInvestmentTransaction: (id) => mutate('delete trade', ['investmentTransactions', ...LEDGER], (s) => s.deleteInvestmentTransaction(id)),
         startReconciliation: (r) => mutate('start reconciliation', ['reconciliations'], (s) => s.createReconciliation(r)),
         closeReconciliation: (id, actual) => mutate('close reconciliation', ['reconciliations', ...LEDGER], (s) => s.closeReconciliation(id, actual)),
+        reopenReconciliation: (id) => mutate('reopen reconciliation', ['reconciliations', ...LEDGER], (s) => s.reopenReconciliation(id)),
         discardReconciliation: (id) => mutate('discard reconciliation', ['reconciliations'], (s) => s.deleteReconciliation(id)),
         addFund: (f) => mutate('start fund', ['funds', 'accounts'], (s) => s.createFund(f)),
         moveFunds: (m) => mutate('move between funds', ['funds'], (s) => s.moveFunds(m)),

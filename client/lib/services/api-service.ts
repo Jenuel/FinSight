@@ -620,13 +620,17 @@ export class ApiService implements DataService {
             account: r.accountId,
             period_start: r.periodStart,
             period_end: r.periodEnd,
-            opening_balance: toApiMoney(r.openingBalance),
         });
         return this.mapReconciliation(result);
     }
 
     async closeReconciliation(id: string, actualBalance: number): Promise<ReconciliationSession> {
         const result = await this.post<ApiReconciliation>(`/reconciliations/${id}/close/`, { actual_balance: toApiMoney(actualBalance) });
+        return this.mapReconciliation(result);
+    }
+
+    async reopenReconciliation(id: string): Promise<ReconciliationSession> {
+        const result = await this.post<ApiReconciliation>(`/reconciliations/${id}/reopen/`, {});
         return this.mapReconciliation(result);
     }
 

@@ -28,6 +28,14 @@ import {
     FUND_ACCOUNT_TYPES,
 } from '../types';
 import { DataService } from './data-service';
+import {
+    closedOverlap,
+    closedPeriodMessage,
+    closedSessionCovering,
+    ledgerBalanceBefore,
+    overlapMessage,
+    reopenable,
+} from '../reconciliation';
 import * as localFunds from './local-funds';
 import { FundStore, syncTransaction, txSigned, unlinkTransaction } from './local-funds';
 import { cashflowInBase, classificationFor, isCashflow, isOrphanedTradeLeg, valuationModeFor } from '../ledger';
@@ -248,13 +256,51 @@ const signed = (t: Transaction) => (t.type === 'income' ? t.amount : -t.amount);
  * Opening plus the account's entries dated inside the period. Adjustments and
  * back-dated rows are left out, as in the server's compute_expected_balance().
  */
+/**
+ * The ledger balance at the end of a period: the opening plus every row dated
+ * in it, back-dated rows and earlier adjustments included, as the server's
+ * ReconciliationSession.compute_expected_balance() counts them.
+ */
 function periodBalance(transactions: Transaction[], accountId: string, opening: number, from: string, to: string) {
     return sumMoney([
         opening,
         ...transactions
-            .filter((t) => t.accountId === accountId && !t.isAdjustment && !t.isBackdated && t.date.slice(0, 10) >= from && t.date.slice(0, 10) <= to)
+            .filter((t) => t.accountId === accountId && t.date.slice(0, 10) >= from && t.date.slice(0, 10) <= to)
             .map(signed),
     ]);
+}
+
+/** Refuse a write that would move money inside a closed reconciliation period (server: ClosedPeriodError). */
+function refuseInClosedPeriod(state: FinanceState, accountId: string, date: string) {
+    const session = closedSessionCovering(state.reconciliations, accountId, date);
+    if (!session) return;
+    const name = state.accounts.find((a) => a.id === accountId)?.name ?? 'This account';
+    throw new Error(closedPeriodMessage(name, session));
+}
+
+/**
+ * The first (date, units held) where a security's position in an account
+ * drops below zero, replaying buys and sells in (date, entry) order, or null.
+ * `add` is a trade being recorded now (after the rows already on its date);
+ * `excludeId` one being deleted. Server: investments.services.first_short_point.
+ */
+function firstShortPoint(
+    trades: InvestmentTransaction[],
+    accountId: string,
+    securityId: string,
+    opts: { add?: { kind: 'buy' | 'sell'; date: string; quantity: number }; excludeId?: string } = {},
+): { date: string; held: number } | null {
+    const timeline = trades
+        .filter((t) => t.accountId === accountId && t.securityId === securityId && t.kind !== 'dividend' && t.id !== opts.excludeId)
+        .map((t) => ({ date: t.date.slice(0, 10), order: 0, created: t.createdAt ?? '', kind: t.kind, quantity: t.quantity }));
+    if (opts.add) timeline.push({ date: opts.add.date.slice(0, 10), order: 1, created: '', kind: opts.add.kind, quantity: opts.add.quantity });
+    timeline.sort((a, b) => a.date.localeCompare(b.date) || a.order - b.order || a.created.localeCompare(b.created));
+    let held = 0;
+    for (const t of timeline) {
+        held += t.kind === 'buy' ? t.quantity : -t.quantity;
+        if (held < -1e-9) return { date: t.date, held };
+    }
+    return null;
 }
 
 function applyToBalance(state: FinanceState, accountId: string, type: Transaction['type'], amount: number, sign: 1 | -1) {
@@ -397,6 +443,20 @@ export class LocalStorageService implements DataService {
         if (state.fundAllocations.some((r) => r.accountId === id)) {
             throw new Error("This account has fund history, so it can't be deleted.");
         }
+        // An investment account's trades go, but their cash legs stay on the
+        // cash accounts that paid or received the money, as on the server:
+        // the money really moved. Each leg's description says what it was,
+        // since the trade that explained it is going.
+        const deleted = state.accounts.find((a) => a.id === id);
+        for (const trade of state.investmentTransactions.filter((t) => t.accountId === id && t.cashTransactionId)) {
+            const leg = state.transactions.find((t) => t.id === trade.cashTransactionId);
+            const symbol = state.securities.find((s) => s.id === trade.securityId)?.symbol ?? '?';
+            if (!leg || leg.accountId === id) continue;
+            const what = trade.kind === 'dividend'
+                ? `Dividend ${symbol}`
+                : `${trade.kind === 'buy' ? 'Buy' : 'Sell'} ${trade.quantity} ${symbol} at ${trade.price}`;
+            leg.description = `${what} in ${deleted?.name ?? 'a deleted account'} (account deleted)`;
+        }
         state.funds = state.funds.filter((f) => f.accountId !== id);
         state.accounts = state.accounts.filter(a => a.id !== id);
         state.transactions = state.transactions.filter(t => t.accountId !== id);
@@ -410,6 +470,7 @@ export class LocalStorageService implements DataService {
         const state = getStorageDataSync();
         const { fundId, fundSplit, ...transactionData } = input;
         requireLedger(state, transactionData.accountId);
+        refuseInClosedPeriod(state, transactionData.accountId, transactionData.date);
         const newTransaction: Transaction = {
             ...transactionData,
             transferGroup: null,
@@ -434,6 +495,13 @@ export class LocalStorageService implements DataService {
         }
         const updated = { ...old, ...updates, transferGroup: old.transferGroup, transferRole: old.transferRole };
         requireLedger(state, updated.accountId);
+        const moved = toCents(old.amount) !== toCents(updated.amount) || old.type !== updated.type
+            || old.accountId !== updated.accountId || old.date.slice(0, 10) !== updated.date.slice(0, 10);
+        if (moved) {
+            // Money moving out of or into a closed period. Words can still change.
+            refuseInClosedPeriod(state, old.accountId, old.date);
+            refuseInClosedPeriod(state, updated.accountId, updated.date);
+        }
 
         // Undo the old effect, apply the new one (handles amount, type and account changes).
         applyToBalance(state, old.accountId, old.type, old.amount, -1);
@@ -459,6 +527,7 @@ export class LocalStorageService implements DataService {
         if (transaction.transferRole && !isOrphanedTradeLeg(transaction, state.investmentTransactions)) {
             throw new Error('This row is one side of a transfer or trade. Delete the whole transfer instead.');
         }
+        refuseInClosedPeriod(state, transaction.accountId, transaction.date);
         state.transactions = state.transactions.filter(t => t.id !== id);
         applyToBalance(state, transaction.accountId, transaction.type, transaction.amount, -1);
         syncTransaction(state, transaction, transaction.accountId, txSigned(transaction), 0, undefined, true);
@@ -480,6 +549,8 @@ export class LocalStorageService implements DataService {
         }
         const group = newId('tg');
         const date = t.date.slice(0, 10);
+        refuseInClosedPeriod(state, from.id, date);
+        refuseInClosedPeriod(state, to.id, date);
         const label = t.description || `${from.name} → ${to.name}`;
         const rows: Transaction[] = [
             { id: newId('txn'), accountId: from.id, type: 'expense', category: 'Transfer', amount: t.amount, description: label, date, transferGroup: group, transferRole: 'out', tags: [] },
@@ -499,9 +570,11 @@ export class LocalStorageService implements DataService {
     async deleteTransfer(group: string): Promise<void> {
         const state = getStorageDataSync();
         const rows = state.transactions.filter((t) => t.transferGroup === group && t.transferRole !== 'trade');
+        for (const r of rows) refuseInClosedPeriod(state, r.accountId, r.date);
         for (const r of rows) {
             applyToBalance(state, r.accountId, r.type, r.amount, -1);
-            syncTransaction(state, r, r.accountId, txSigned(r), 0, undefined, true);
+            // Undoing a transfer is never refused for funds (allowShort).
+            syncTransaction(state, r, r.accountId, txSigned(r), 0, undefined, true, true);
             unlinkTransaction(state, r.id);
         }
         state.transactions = state.transactions.filter((t) => !rows.includes(t));
@@ -610,12 +683,21 @@ export class LocalStorageService implements DataService {
                 input.date,
             ).get(`${account.id}|${security.id}`)?.quantity ?? 0;
             if (quantity > held + 1e-9) throw new Error(`You held ${held} ${security.symbol} on ${input.date}; cannot sell ${quantity}.`);
+            // Enough on the day isn't enough: a later sell may need those units.
+            const short = firstShortPoint(state.investmentTransactions, account.id, security.id, { add: { kind: 'sell', date: input.date, quantity } });
+            if (short) {
+                throw new Error(
+                    `Selling ${quantity} ${security.symbol} on ${input.date} would leave you ${-short.held} short on ${short.date}, `
+                    + 'when a later sell needs them. Delete or change that sell first.',
+                );
+            }
         }
 
         let cashTransactionId: string | null = null;
         let cashAmount: number | null = null;
         if (input.cashAccountId) {
             const cash = requireLedger(state, input.cashAccountId);
+            refuseInClosedPeriod(state, cash.id, input.date);
             if (input.cashAmount === undefined || input.cashAmount === null) {
                 if (cash.currency !== security.currency) {
                     throw new Error(`${security.symbol} trades in ${security.currency}: enter the cash amount in ${cash.currency}.`);
@@ -638,7 +720,8 @@ export class LocalStorageService implements DataService {
             };
             state.transactions.push(leg);
             applyToBalance(state, leg.accountId, leg.type, leg.amount, 1);
-            syncTransaction(state, leg, leg.accountId, 0, txSigned(leg));
+            // The trade happened at the broker: never refused for funds (allowShort).
+            syncTransaction(state, leg, leg.accountId, 0, txSigned(leg), undefined, false, true);
             cashTransactionId = leg.id;
         }
 
@@ -668,20 +751,16 @@ export class LocalStorageService implements DataService {
         const trade = state.investmentTransactions.find((t) => t.id === id);
         if (!trade) return;
         const remaining = state.investmentTransactions.filter((t) => t.id !== id);
-        if (trade.kind === 'buy') {
-            let running = 0;
-            for (const t of remaining
-                .filter((x) => x.accountId === trade.accountId && x.securityId === trade.securityId && x.kind !== 'dividend')
-                .sort((a, b) => a.date.localeCompare(b.date))) {
-                running += t.kind === 'buy' ? t.quantity : -t.quantity;
-                if (running < -1e-9) throw new Error('Deleting this buy would leave later sells without shares. Delete those sells first.');
-            }
+        if (trade.kind === 'buy' && firstShortPoint(state.investmentTransactions, trade.accountId, trade.securityId, { excludeId: trade.id })) {
+            throw new Error('Deleting this buy would leave later sells without shares. Delete those sells first.');
         }
         if (trade.cashTransactionId) {
             const leg = state.transactions.find((t) => t.id === trade.cashTransactionId);
             if (leg) {
+                refuseInClosedPeriod(state, leg.accountId, leg.date);
                 applyToBalance(state, leg.accountId, leg.type, leg.amount, -1);
-                syncTransaction(state, leg, leg.accountId, txSigned(leg), 0, undefined, true);
+                // Undoing a trade is never refused for funds (allowShort).
+                syncTransaction(state, leg, leg.accountId, txSigned(leg), 0, undefined, true, true);
                 unlinkTransaction(state, leg.id);
                 state.transactions = state.transactions.filter((t) => t.id !== leg.id);
             }
@@ -692,17 +771,21 @@ export class LocalStorageService implements DataService {
 
     async createReconciliation(input: ReconciliationInput): Promise<ReconciliationSession> {
         const state = getStorageDataSync();
-        requireLedger(state, input.accountId);
+        const account = requireLedger(state, input.accountId);
         if (input.periodStart > input.periodEnd) throw new Error('The period has to end after it starts.');
         if (state.reconciliations.some((r) => r.accountId === input.accountId && r.status === 'open')) {
             throw new Error('This account already has an open session.');
         }
+        // As the server: a period is reconciled once, and the opening comes
+        // from the ledger, not from the last statement.
+        const done = closedOverlap(state.reconciliations, input.accountId, input.periodStart, input.periodEnd);
+        if (done) throw new Error(overlapMessage(account.name, done));
         const session: ReconciliationSession = {
             id: newId('rec'),
             accountId: input.accountId,
             periodStart: input.periodStart,
             periodEnd: input.periodEnd,
-            openingBalance: input.openingBalance,
+            openingBalance: ledgerBalanceBefore(account.balance, state.transactions, account.id, input.periodStart),
             expectedBalance: null,
             actualBalance: null,
             variance: null,
@@ -720,8 +803,14 @@ export class LocalStorageService implements DataService {
         const session = state.reconciliations.find((r) => r.id === id);
         if (!session) throw new Error('Reconciliation session not found');
         if (session.status === 'closed') throw new Error('This reconciliation session is already closed.');
+        const account = requireLedger(state, session.accountId);
         const end = session.periodEnd ?? todayIso();
-        const expected = periodBalance(state.transactions, session.accountId, session.openingBalance, session.periodStart, end);
+        const done = closedOverlap(state.reconciliations, session.accountId, session.periodStart, end);
+        if (done) throw new Error(overlapMessage(account.name, done));
+        // Read again, as the server's close() does: a row logged, edited or
+        // deleted since the session opened, for a day before the period, has moved it.
+        const opening = ledgerBalanceBefore(account.balance, state.transactions, account.id, session.periodStart);
+        const expected = periodBalance(state.transactions, session.accountId, opening, session.periodStart, end);
         const variance = fromCents(toCents(actualBalance) - toCents(expected));
         for (const t of state.transactions) {
             const d = t.date.slice(0, 10);
@@ -741,15 +830,53 @@ export class LocalStorageService implements DataService {
                 tags: [],
                 entryType: 'estimated',
                 reconciliationStatus: 'adjusted',
+                reconciliationSessionId: session.id,
                 isAdjustment: true,
                 transferGroup: null,
                 transferRole: null,
             };
             state.transactions.push(adj);
             applyToBalance(state, adj.accountId, adj.type, adj.amount, 1);
-            syncTransaction(state, adj, adj.accountId, 0, txSigned(adj));
+            // The statement is a fact: never refused for funds (allowShort).
+            syncTransaction(state, adj, adj.accountId, 0, txSigned(adj), undefined, false, true);
         }
-        Object.assign(session, { periodEnd: end, expectedBalance: expected, actualBalance, variance, status: 'closed', closedAt: new Date().toISOString() });
+        Object.assign(session, { periodEnd: end, openingBalance: opening, expectedBalance: expected, actualBalance, variance, status: 'closed', closedAt: new Date().toISOString() });
+        saveStorageDataSync(state);
+        return session;
+    }
+
+    async reopenReconciliation(id: string): Promise<ReconciliationSession> {
+        const state = getStorageDataSync();
+        const session = state.reconciliations.find((r) => r.id === id);
+        if (!session) throw new Error('Reconciliation session not found');
+        if (session.status !== 'closed') throw new Error('This reconciliation session is already open.');
+        const name = state.accounts.find((a) => a.id === session.accountId)?.name ?? 'This account';
+        if (state.reconciliations.some((r) => r.accountId === session.accountId && r.status === 'open')) {
+            throw new Error(`${name} already has an open reconciliation. Close or discard it first.`);
+        }
+        // Only the latest closed session: a later one's opening includes this one's adjustment.
+        const latest = reopenable(state.reconciliations, session.accountId);
+        if (latest && latest.id !== session.id) {
+            throw new Error(`Reopen the later reconciliation of ${name} (${latest.periodStart} to ${latest.periodEnd}) first.`);
+        }
+        const end = session.periodEnd ?? todayIso();
+        Object.assign(session, { status: 'open', closedAt: null, expectedBalance: null, actualBalance: null, variance: null });
+        // The adjustment this close booked. Adjustments stored before they
+        // carried their session id are found by their date, the period end.
+        const adjustments = state.transactions.filter((t) => t.accountId === session.accountId && t.isAdjustment
+            && (t.reconciliationSessionId ? t.reconciliationSessionId === session.id : t.date.slice(0, 10) === end));
+        for (const adj of adjustments) {
+            applyToBalance(state, adj.accountId, adj.type, adj.amount, -1);
+            syncTransaction(state, adj, adj.accountId, txSigned(adj), 0, undefined, true, true);
+            unlinkTransaction(state, adj.id);
+        }
+        state.transactions = state.transactions.filter((t) => !adjustments.includes(t));
+        for (const t of state.transactions) {
+            const d = t.date.slice(0, 10);
+            if (t.accountId === session.accountId && !t.isAdjustment && d >= session.periodStart && d <= end && t.reconciliationStatus === 'cleared') {
+                t.reconciliationStatus = 'pending';
+            }
+        }
         saveStorageDataSync(state);
         return session;
     }
