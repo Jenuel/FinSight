@@ -161,6 +161,20 @@ else:
 
 
 
+# Django admin. It is a password login, separate from Clerk, onto data from
+# every user, so production serves it only when asked to: set
+# ADMIN_ENABLED=True, and preferably also restrict /admin/ by IP at the
+# platform edge. Local development (DEBUG=True) has it on by default.
+ADMIN_ENABLED = env_flag('ADMIN_ENABLED', 'True' if DEBUG else 'False')
+
+# The admin's password login locks a username after this many failed
+# passwords, for this long (accounts/backends.py). Nothing else logs in with
+# a password: the API uses Clerk JWTs.
+AUTHENTICATION_BACKENDS = ['accounts.backends.LockoutModelBackend']
+ADMIN_LOGIN_MAX_FAILURES = int(os.getenv('ADMIN_LOGIN_MAX_FAILURES', '5'))
+ADMIN_LOGIN_LOCKOUT_SECONDS = int(os.getenv('ADMIN_LOGIN_LOCKOUT_SECONDS', '900'))
+
+
 # Password validation
 # https://docs.djangoproject.com/en/6.0/ref/settings/#auth-password-validators
 

@@ -18,6 +18,8 @@ x-backend: &backend
     CLERK_ISSUER: ${CLERK_ISSUER:?Set CLERK_ISSUER}
     CLERK_AUTHORIZED_PARTIES: ${CLERK_AUTHORIZED_PARTIES:?Set CLERK_AUTHORIZED_PARTIES}
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    # /admin/ is off in production unless set to "True" (see render.yaml).
+    ADMIN_ENABLED: ${ADMIN_ENABLED:-False}
   init: true
 
 services:

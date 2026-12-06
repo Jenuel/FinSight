@@ -16,6 +16,7 @@ Including another URLconf
 """
 import logging
 
+from django.conf import settings
 from django.contrib import admin
 from django.urls import path, include
 from django.db import connection
@@ -55,7 +56,6 @@ def health_check(request):
     return Response({'status': 'healthy'})
 
 urlpatterns = [
-    path('admin/', admin.site.urls),
     path('api/health/', health_check, name='health-check'),
     path('api/', include('accounts.urls')),
     path('api/', include('transactions.urls')),
@@ -66,3 +66,8 @@ urlpatterns = [
     path('api/', include('funds.urls')),
 ]
 
+# The admin is a password login onto every user's data, so it is mounted only
+# when ADMIN_ENABLED is set (on by default with DEBUG; see settings). Off, the
+# path is a plain 404, the same as any unknown URL.
+if settings.ADMIN_ENABLED:
+    urlpatterns.append(path('admin/', admin.site.urls))

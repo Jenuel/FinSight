@@ -73,6 +73,13 @@ services:
       - key: LOG_LEVEL
         value: INFO
 
+      # The Django admin (/admin/) is a password login onto every user's
+      # data, so production doesn't serve it. Set "True" only while you need
+      # it, ideally with /admin/ limited by IP at the edge. Failed logins lock
+      # a username for 15 minutes after 5 tries (accounts/backends.py).
+      - key: ADMIN_ENABLED
+        value: "False"
+
       # Render routes traffic to $PORT; the start script and the Dockerfile CMD
       # both honour it.
       - key: PORT
