@@ -5,16 +5,10 @@ import type { NextConfig } from "next";
 // buttons (delete account, delete transaction, close reconciliation).
 const securityHeaders = [
   // No site may frame the app, so its buttons can't be clickjacked.
-  // X-Frame-Options for older browsers, frame-ancestors for current ones.
+  // X-Frame-Options for older browsers; current ones use the CSP's
+  // frame-ancestors. The Content-Security-Policy itself is set per request in
+  // proxy.ts, because it carries a fresh script nonce each time.
   { key: "X-Frame-Options", value: "DENY" },
-  // Only directives that can't break Clerk or the inline theme script in
-  // app/layout.tsx. A script-src/connect-src policy would also have to list
-  // Clerk's hosts and use a nonce for that script; see the CSP guide in
-  // node_modules/next/dist/docs/app/guides/content-security-policy.md.
-  {
-    key: "Content-Security-Policy",
-    value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
-  },
   { key: "X-Content-Type-Options", value: "nosniff" },
   // Full URLs (with query strings) stay on this origin.
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
