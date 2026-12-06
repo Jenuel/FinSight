@@ -29,7 +29,7 @@ Drift should be impossible through the API; it can only come from raw SQL, a dat
 
 ## Build and deploy
 1. **Image:** `backend/Dockerfile` uses `python:3.12-slim` and pins uv 0.9.18. It runs `uv sync --frozen --no-dev` from `uv.lock`, copies the code and runs `collectstatic` (admin CSS for WhiteNoise). It then switches to the non-root user `appuser` (uid 1000).
-2. **Migrate:** once per deploy, before new instances take traffic: Render's `preDeployCommand: python manage.py migrate --noinput`, or the `migrate` service in `docker-compose.prod.yml`. The container never migrates on start, so instances can't race.
+2. **Migrate:** once per deploy. Docker host: the `migrate` service in `docker-compose.prod.yml`, before the app starts. Render free plan: `render.yaml` sets `dockerCommand: sh scripts/render-start.sh`, which migrates and then execs gunicorn, because Render runs `preDeployCommand` only on paid plans; a free service is a single instance, so nothing races. On a paid Render plan, switch back to `preDeployCommand: python manage.py migrate --noinput`. The image's default CMD never migrates.
 3. **Start:** `gunicorn config.wsgi:application --bind 0.0.0.0:${PORT:-8000} --workers 3 --timeout 60`, with access and error logs on stdout and stderr.
 4. **Platforms:** Render web service (`render.yaml`, Singapore, free plan) or any Docker host. See [deployment](../deployment.md).
 
@@ -43,7 +43,7 @@ Before deploying, CI runs the backend tests against Postgres 16, `check --deploy
 | healthy | `200 {"status": "healthy"}` |
 | database unreachable | `503 {"status": "unhealthy"}`; the exception is logged |
 
-It deliberately returns no version, settings or error detail. Render uses it as `healthCheckPath`; `docker-compose.prod.yml` calls it from inside the container with a valid `Host` and `X-Forwarded-Proto: https`, so the HTTPS redirect doesn't fail the check. Use it for both liveness and readiness.
+It deliberately returns no version, settings or error detail. Render uses it as `healthCheckPath`, sending the service's `onrender.com` hostname as `Host` (settings add it to `ALLOWED_HOSTS`). The path is exempt from the HTTPS redirect (`SECURE_REDIRECT_EXEMPT`), because Render counts a 3xx as healthy and the redirect would skip the database check. `docker-compose.prod.yml` calls it from inside the container with a valid `Host` and `X-Forwarded-Proto: https`, so the HTTPS redirect doesn't fail the check. Use it for both liveness and readiness.
 
 ## Logging
 - Everything goes to the console (stdout/stderr), for the platform's log collection to pick up. Format: `LEVEL timestamp logger message`.

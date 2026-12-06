@@ -41,7 +41,7 @@ To call authenticated endpoints you need a Clerk token; see [authentication](aut
 ### Migrations
 - Apply: `uv run python manage.py migrate`.
 - After changing a model, create the migration in the same change: `uv run python manage.py makemigrations`. CI fails when one is missing.
-- In production, migrations run once per deploy, before new instances start: Render's `preDeployCommand`, or the `migrate` service in `docker-compose.prod.yml`. The container never migrates on start.
+- In production, migrations run once per deploy: the `migrate` service in `docker-compose.prod.yml`, or on Render's free plan `backend/scripts/render-start.sh`, which migrates and then starts gunicorn (free plans have no pre-deploy step, and run a single instance, so nothing races). The image's default command never migrates.
 
 ### Seed data
 The backend has no seed command or fixtures. A new user starts with no data; Django creates their user record on their first authenticated request. Create data through the API. The web app's offline demo has its own seed data in the browser; it is never loaded into the backend.
@@ -53,11 +53,11 @@ Read by `backend/config/settings.py` from the process environment, then from `ba
 |---|---|---|---|---|
 | `SECRET_KEY` | Django signing key | **always**: the app refuses to start without it | — | `wJ3k…` (50 random chars) |
 | `DEBUG` | development mode; `true`, `1` or `t` (any case) turns it on | no | `False` | `True` locally only |
-| `ALLOWED_HOSTS` | comma-separated host names the API answers to | **when `DEBUG=False`** | empty | `api.example.com` |
+| `ALLOWED_HOSTS` | comma-separated host names the API answers to; on Render, `RENDER_EXTERNAL_HOSTNAME` is added automatically | **when `DEBUG=False`** | empty | `api.example.com` |
 | `LOG_LEVEL` | root log level | no | `INFO` | `WARNING` |
 | `CORS_ALLOW_ALL_ORIGINS` | allow browser calls from any origin | no; refused when `DEBUG=False` | `False` | `True` locally |
 | `CORS_ALLOWED_ORIGINS` | comma-separated origins allowed to call the API from a browser | in production, yes (the web app's origin) | empty | `https://app.example.com` |
-| `CSRF_TRUSTED_ORIGINS` | origins trusted for the Django admin's login form behind HTTPS | only for the admin | empty | `https://api.example.com` |
+| `CSRF_TRUSTED_ORIGINS` | origins trusted for the Django admin's login form behind HTTPS; on Render, `RENDER_EXTERNAL_URL` is added automatically | only for the admin | empty | `https://api.example.com` |
 | `CLERK_JWKS_URL` | Clerk key set used to verify tokens | **when `DEBUG=False`**; without it every authenticated request fails | empty | `https://your-app.clerk.accounts.dev/.well-known/jwks.json` |
 | `CLERK_ISSUER` | expected `iss` claim; when empty, the issuer isn't checked | recommended in production | empty | `https://your-app.clerk.accounts.dev` |
 | `CLERK_AUTHORIZED_PARTIES` | comma-separated allowed `azp` origins; when empty, `azp` isn't checked | recommended in production | empty | `https://app.example.com` |
