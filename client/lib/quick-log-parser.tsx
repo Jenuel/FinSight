@@ -132,8 +132,11 @@ export function parseQuickLog(input: string, accounts: Account[] = []): ParsedTr
     }
 
     if (month !== undefined && day !== undefined && !isNaN(day) && day >= 1 && day <= 31) {
-        const currentYear = new Date().getFullYear();
-        const parsedDate = new Date(currentYear, month, day);
+        // A day named without a year is one that already happened: "Dec 28"
+        // typed on 5 January is last December, not a future entry (refused).
+        const now = new Date();
+        let parsedDate = new Date(now.getFullYear(), month, day);
+        if (parsedDate > now) parsedDate = new Date(now.getFullYear() - 1, month, day);
         const yyyy = parsedDate.getFullYear();
         const mm = String(parsedDate.getMonth() + 1).padStart(2, '0');
         const dd = String(parsedDate.getDate()).padStart(2, '0');

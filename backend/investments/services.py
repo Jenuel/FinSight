@@ -11,7 +11,7 @@ from django.db import transaction as db_transaction
 
 from accounts.models import Account
 from fx.services import quantize_money
-from transactions.models import Transaction
+from transactions.models import Transaction, latest_entry_date
 from .models import InvestmentTransaction, Price
 
 ZERO = Decimal('0')
@@ -111,6 +111,11 @@ def record_investment_transaction(
         raise InvestmentError('Security not found.')
     if fees < 0:
         raise InvestmentError('Fees cannot be negative.')
+    if on_date > latest_entry_date():
+        # A future trade would count in holdings before it happened (F-12).
+        raise InvestmentError(
+            f'{on_date.isoformat()} is in the future. Record a trade on or after the day it happens.'
+        )
 
     if kind in ('buy', 'sell'):
         if quantity <= 0:

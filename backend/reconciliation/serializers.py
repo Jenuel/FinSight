@@ -52,6 +52,12 @@ class ReconciliationSessionSerializer(serializers.ModelSerializer):
         end = attrs.get('period_end', getattr(self.instance, 'period_end', None))
         if start and end and end < start:
             raise serializers.ValidationError({'period_end': 'The period has to end after it starts.'})
+        # A close books its adjustment on period_end, and entries can't be
+        # dated in the future (transactions.models.latest_entry_date).
+        from transactions.models import latest_entry_date
+        for field, day in (('period_start', start), ('period_end', end)):
+            if day and day > latest_entry_date():
+                raise serializers.ValidationError({field: "A statement can't cover days that haven't happened yet."})
         return attrs
 
 

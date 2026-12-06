@@ -271,6 +271,16 @@ function periodBalance(transactions: Transaction[], accountId: string, opening: 
 }
 
 /** Refuse a write that would move money inside a closed reconciliation period (server: ClosedPeriodError). */
+/**
+ * As the server (FutureDateError): an entry is dated on or before the day it
+ * happens. A future row would move the balance now while net worth "today"
+ * leaves it out. The browser knows the person's own day, so no slack is needed.
+ */
+function refuseFutureDate(date: string) {
+    const day = date.slice(0, 10);
+    if (day > todayIso()) throw new Error(`${day} is in the future. Record an entry on or after the day it happens.`);
+}
+
 function refuseInClosedPeriod(state: FinanceState, accountId: string, date: string) {
     const session = closedSessionCovering(state.reconciliations, accountId, date);
     if (!session) return;
@@ -470,6 +480,7 @@ export class LocalStorageService implements DataService {
         const state = getStorageDataSync();
         const { fundId, fundSplit, ...transactionData } = input;
         requireLedger(state, transactionData.accountId);
+        refuseFutureDate(transactionData.date);
         refuseInClosedPeriod(state, transactionData.accountId, transactionData.date);
         const newTransaction: Transaction = {
             ...transactionData,
@@ -502,6 +513,8 @@ export class LocalStorageService implements DataService {
             refuseInClosedPeriod(state, old.accountId, old.date);
             refuseInClosedPeriod(state, updated.accountId, updated.date);
         }
+        // Moving a row into the future. A row already there can still be edited.
+        if (old.date.slice(0, 10) !== updated.date.slice(0, 10)) refuseFutureDate(updated.date);
 
         // Undo the old effect, apply the new one (handles amount, type and account changes).
         applyToBalance(state, old.accountId, old.type, old.amount, -1);
@@ -549,6 +562,7 @@ export class LocalStorageService implements DataService {
         }
         const group = newId('tg');
         const date = t.date.slice(0, 10);
+        refuseFutureDate(date);
         refuseInClosedPeriod(state, from.id, date);
         refuseInClosedPeriod(state, to.id, date);
         const label = t.description || `${from.name} → ${to.name}`;
@@ -664,6 +678,10 @@ export class LocalStorageService implements DataService {
         const security = state.securities.find((s) => s.id === input.securityId);
         if (!account || account.valuationMode !== 'market') throw new Error('Choose an investment account.');
         if (!security) throw new Error('Security not found.');
+        if (input.date.slice(0, 10) > todayIso()) {
+            // A future trade would count in holdings before it happened.
+            throw new Error(`${input.date.slice(0, 10)} is in the future. Record a trade on or after the day it happens.`);
+        }
 
         const quantity = input.kind === 'dividend' ? 0 : input.quantity ?? 0;
         const price = input.kind === 'dividend' ? 0 : input.price ?? 0;
@@ -773,6 +791,7 @@ export class LocalStorageService implements DataService {
         const state = getStorageDataSync();
         const account = requireLedger(state, input.accountId);
         if (input.periodStart > input.periodEnd) throw new Error('The period has to end after it starts.');
+        if (input.periodEnd > todayIso()) throw new Error("A statement can't cover days that haven't happened yet.");
         if (state.reconciliations.some((r) => r.accountId === input.accountId && r.status === 'open')) {
             throw new Error('This account already has an open session.');
         }

@@ -123,8 +123,8 @@ export function ReconcilePage() {
                 {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}{openSessions.some((r) => r.accountId === a.id) ? ' (open session)' : ''}</option>)}
               </select>
             </div>
-            <div className="fld"><label htmlFor="rc-from">From</label><input id="rc-from" className="in" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
-            <div className="fld"><label htmlFor="rc-to">To</label><input id="rc-to" className="in" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></div>
+            <div className="fld"><label htmlFor="rc-from">From</label><input id="rc-from" className="in" type="date" value={from} max={todayIso()} onChange={(e) => setFrom(e.target.value)} /></div>
+            <div className="fld"><label htmlFor="rc-to">To</label><input id="rc-to" className="in" type="date" value={to} max={todayIso()} onChange={(e) => setTo(e.target.value)} /></div>
             <button className="btn" onClick={start} disabled={busy}>Start session</button>
           </div>
         </section>

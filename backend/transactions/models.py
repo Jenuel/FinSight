@@ -1,5 +1,5 @@
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from django.db import models, transaction
 from django.core.validators import MinValueValidator
@@ -45,6 +45,45 @@ class ClosedPeriodError(Exception):
             'period_start': self.session.period_start.isoformat(),
             'period_end': self.session.period_end.isoformat(),
         }
+
+
+class FutureDateError(Exception):
+    """
+    A transaction dated after the latest allowed day (see latest_entry_date).
+
+    A future-dated row moved the stored balance at once while net worth
+    "today" left it out, so the two "current" figures disagreed. Entries are
+    recorded when they happen; scheduled entries are out of scope (decision 8).
+    config/exception_handler.py turns this into a 400 with a stable `code`.
+    """
+    code = 'future_date'
+
+    def __init__(self, on_date):
+        self.on_date = on_date
+        self.message = (
+            f'{on_date.isoformat()} is in the future. Record an entry on or after the day it happens.'
+        )
+        super().__init__(self.message)
+
+    def as_dict(self):
+        return {'detail': self.message, 'code': self.code, 'date': self.on_date.isoformat()}
+
+
+def latest_entry_date():
+    """
+    The latest day an entry may be dated: the server's today plus one day.
+    The server's day is UTC, while the person's (Asia/Manila) can already be a
+    day ahead, so one day of slack keeps "today" always allowed for them.
+    """
+    return timezone.localdate() + timedelta(days=1)
+
+
+def refuse_future_date(on_date):
+    """Raise FutureDateError if `on_date` is after latest_entry_date()."""
+    if isinstance(on_date, str):
+        on_date = date.fromisoformat(on_date)
+    if on_date > latest_entry_date():
+        raise FutureDateError(on_date)
 
 
 def refuse_in_closed_period(account, on_date):
@@ -227,6 +266,7 @@ class Transaction(models.Model):
 
         with transaction.atomic():
             if is_new:
+                refuse_future_date(self.transaction_date)
                 account = Account.objects.select_for_update().get(pk=self.account_id)
                 refuse_in_closed_period(account, self.transaction_date)
                 if self.transaction_type == 'income':
@@ -265,6 +305,10 @@ class Transaction(models.Model):
                     # the description or category moves nothing, so it's fine.
                     refuse_in_closed_period(accounts_map[old.account_id], old.transaction_date)
                     refuse_in_closed_period(accounts_map[self.account_id], new_date)
+                if new_date != old.transaction_date:
+                    # Moving a row into the future. A row already there (from
+                    # before this rule) can still be edited in place.
+                    refuse_future_date(new_date)
 
                 if old.account_id != self.account_id:
                     old_account = accounts_map[old.account_id]
