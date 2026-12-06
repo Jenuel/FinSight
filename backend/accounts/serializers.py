@@ -151,6 +151,20 @@ class AccountSerializer(serializers.ModelSerializer):
             )
         if (
             self.instance
+            and Account.classification_for(value) != self.instance.classification
+            and (self.instance.has_activity() or self.instance.balance != 0 or self.instance.opening_balance != 0)
+        ):
+            # An asset's balance is money held; a liability's is money owed
+            # (stored negative). Switching one to the other would turn every
+            # recorded amount and the opening balance into the opposite, so
+            # net worth would show a held balance as a negative debt.
+            kinds = {'asset': 'an asset', 'liability': 'a liability'}
+            raise serializers.ValidationError(
+                f'An account with a balance or activity cannot switch from {kinds[self.instance.classification]} '
+                f'to {kinds[Account.classification_for(value)]}. Create a new account instead.'
+            )
+        if (
+            self.instance
             and Account.valuation_mode_for(value) != self.instance.valuation_mode
             and self.instance.has_activity()
         ):

@@ -428,6 +428,14 @@ export class LocalStorageService implements DataService {
         if (!FUND_ACCOUNT_TYPES.includes(type) && hasFunds) {
             throw new Error("Only savings, checking, e-wallet and cash accounts can have funds. Archive this account's funds before changing its type.");
         }
+        if (
+            classificationFor(type) !== current.classification
+            && (hasActivity || toCents(current.balance) !== 0 || toCents(current.openingBalance ?? 0) !== 0)
+        ) {
+            // As the server: an asset's balance is money held, a liability's is
+            // money owed, so switching would flip the meaning of every amount.
+            throw new Error(`An account with a balance or activity cannot switch from ${current.classification === 'asset' ? 'an asset to a liability' : 'a liability to an asset'}. Create a new account instead.`);
+        }
         if (valuationModeFor(type) !== current.valuationMode && hasActivity) {
             throw new Error('An account with activity cannot change how it is valued. Create a new account instead.');
         }

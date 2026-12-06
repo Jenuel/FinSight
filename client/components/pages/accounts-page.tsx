@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { useFinance } from '@/lib/context';
 import { Account, AccountType } from '@/lib/types';
 import { BASE_CURRENCY, currencySymbol, formatMoney, sumMoney, todayIso } from '@/lib/money';
-import { netWorthBase } from '@/lib/ledger';
+import { classificationFor, netWorthBase } from '@/lib/ledger';
 import { COVER_COLORS, ICONS, TYPE_GROUPS, TYPE_ICON, TYPE_LABELS, accountKind, dayLabel, emblemFor, guessType } from '@/lib/design';
 import { INSTITUTIONS, Institution, searchInstitutions } from '@/lib/institutions';
 import { CloseButton, ModalShell } from '@/components/ui/modal';
@@ -280,7 +280,12 @@ function AccountSlip({
 
     const pickType = (t: AccountType) => {
         if (current && hasActivity && accountKind(t) !== accountKind(current.type)) {
-            setTypeError("This account has activity, so it can't switch to a type that is valued differently.");
+            setTypeError("This account has activity, so it can only switch to a type of the same kind.");
+            return;
+        }
+        if (current && classificationFor(t) !== current.classification && (current.balance !== 0 || (current.openingBalance ?? 0) !== 0)) {
+            // Asset ↔ liability would turn money held into money owed.
+            setTypeError("This account has a balance, so it can't switch between something you have and something you owe.");
             return;
         }
         setTypeError(null);

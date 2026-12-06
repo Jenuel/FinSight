@@ -203,7 +203,15 @@ class IneligibleAccountTests(FundTestCase):
         r = self.client.patch(url, {'account_type': 'checking'}, format='json')
         self.assertEqual(r.status_code, status.HTTP_200_OK, r.data)
         self.client.post(reverse('fund-archive', args=[travel.pk]), {}, format='json')
+        # With its funds archived, a balance still keeps it an asset (F-14).
         r = self.client.patch(url, {'account_type': 'credit'}, format='json')
+        self.assertEqual(r.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('liability', str(r.data['account_type']))
+        # An empty account whose funds are archived can become any type.
+        spare = self.account('Spare', 'savings', '0.00')
+        spare_fund = self.fund('Spare fund', account=spare)
+        self.client.post(reverse('fund-archive', args=[spare_fund.pk]), {}, format='json')
+        r = self.client.patch(reverse('account-detail', args=[spare.pk]), {'account_type': 'credit'}, format='json')
         self.assertEqual(r.status_code, status.HTTP_200_OK, r.data)
 
     def test_ineligible_account_transactions_skip_funds(self):
